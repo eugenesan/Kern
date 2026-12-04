@@ -14,6 +14,7 @@
 #include <wally_crypto.h>
 
 #include "../core/crypto_utils.h"
+#include "../core/settings.h"
 #include "../ui/dialog.h"
 #include "../ui/input_helpers.h"
 #include "../ui/theme_widgets.h"
@@ -51,6 +52,10 @@ static const char *TAG = "capture_entropy";
  * confirm PPA idle, `cam` intentionally retains the buffers until the next
  * start so hardware DMA never writes to freed memory. */
 static portMUX_TYPE pool_lock = portMUX_INITIALIZER_UNLOCKED;
+
+// The Nexus 5 bridge delivers the Y plane; the picture is cropped to the
+// preview and shown as an L8 image.
+static bool gray_camera = false;
 
 static struct {
   camera_pipeline_t pipeline;
@@ -91,6 +96,30 @@ static void low_entropy_prompt_cb(bool retry, void *user_data) {
   // If retry (Yes), do nothing - user stays on camera page
 }
 
+/* The same camera controls as the scanner: the exposure by hand, and a
+ * sweep of the lens.  A tap on the picture captures, so the focus has a
+ * button of its own. */
+static void exposure_down_cb(lv_event_t *e) {
+  (void)e;
+  if (s.closing)
+    return;
+  (void)app_video_adjust_exposure(-0x100);
+}
+
+static void exposure_up_cb(lv_event_t *e) {
+  (void)e;
+  if (s.closing)
+    return;
+  (void)app_video_adjust_exposure(0x100);
+}
+
+static void focus_cb(lv_event_t *e) {
+  (void)e;
+  if (s.closing)
+    return;
+  (void)app_video_refocus();
+}
+
 static void back_btn_cb(lv_event_t *e) {
   (void)e;
   if (s.closing)
@@ -127,6 +156,24 @@ static float calculate_estimated_shannon_entropy(const uint8_t *rgb565_data,
   return estimated_entropy;
 }
 
+// Gray frames have one byte per pixel, so every value is one histogram bin.
+static float calculate_estimated_shannon_entropy_gray(const uint8_t *data,
+                                                      size_t pixel_count) {
+  uint32_t *histogram =
+      heap_caps_calloc(256, sizeof(uint32_t), MALLOC_CAP_SPIRAM);
+  if (!histogram) {
+    histogram = heap_caps_calloc(256, sizeof(uint32_t), MALLOC_CAP_INTERNAL);
+    if (!histogram)
+      return ESTIMATED_ENTROPY_UNAVAILABLE;
+  }
+  for (size_t i = 0; i < pixel_count; i++)
+    histogram[data[i]]++;
+  float estimated_entropy =
+      estimated_shannon_entropy_from_counts_f(histogram, 256, pixel_count);
+  free(histogram);
+  return estimated_entropy;
+}
+
 static void reset_preview_pool(void) {
   portENTER_CRITICAL_SAFE(&pool_lock);
   cam.preview_pool = (frame_pool_t){0};
@@ -152,8 +199,8 @@ static bool allocate_buffers(void) {
     return true;
   }
 
-  cam.display_buffer_size =
-      camera_pipeline_align_size((size_t)CAMERA_WIDTH * CAMERA_HEIGHT * 2);
+  cam.display_buffer_size = camera_pipeline_align_size(
+      (size_t)CAMERA_WIDTH * CAMERA_HEIGHT * (gray_camera ? 1 : 2));
 
   for (size_t i = 0; i < FRAME_POOL_SIZE; i++) {
     cam.preview_buffers[i] =
@@ -189,9 +236,34 @@ static void on_camera_frame(ppa_client_handle_t ppa, uint8_t *camera_buf,
   uint32_t in_w = width ? width : CAMERA_INPUT_WIDTH;
   uint32_t in_h = height ? height : CAMERA_INPUT_HEIGHT;
 
-  esp_err_t err = camera_pipeline_scale_rgb565_crop(
-      ppa, camera_buf, in_w, in_h, 0, cam.preview_buffers[index],
-      cam.display_buffer_size, CAMERA_WIDTH);
+  esp_err_t err = ESP_OK;
+  if (gray_camera) {
+    /* A 1:1 crop from the middle of the sensor frame, turned through 180
+     * degrees: the sensor is mounted the other way up, which is why the
+     * scanner flips both axes too.  The crop is sharp and the walk that
+     * would resize it is not needed. */
+    if (in_w < CAMERA_WIDTH || in_h < CAMERA_HEIGHT) {
+      portENTER_CRITICAL_SAFE(&pool_lock);
+      frame_pool_abandon(&cam.preview_pool, index);
+      portEXIT_CRITICAL_SAFE(&pool_lock);
+      return;
+    }
+    uint32_t crop_x = (in_w - CAMERA_WIDTH) / 2;
+    uint32_t crop_y = (in_h - CAMERA_HEIGHT) / 2;
+    uint8_t *dst = cam.preview_buffers[index];
+    for (uint32_t y = 0; y < CAMERA_HEIGHT; y++) {
+      const uint8_t *src_row =
+          camera_buf +
+          (size_t)(crop_y + CAMERA_HEIGHT - 1 - y) * in_w + crop_x;
+      uint8_t *out = dst + (size_t)y * CAMERA_WIDTH;
+      for (uint32_t x = 0; x < CAMERA_WIDTH; x++)
+        out[x] = src_row[CAMERA_WIDTH - 1 - x];
+    }
+  } else {
+    err = camera_pipeline_scale_rgb565_crop(
+        ppa, camera_buf, in_w, in_h, 0, cam.preview_buffers[index],
+        cam.display_buffer_size, CAMERA_WIDTH);
+  }
 
   portENTER_CRITICAL_SAFE(&pool_lock);
   if (err == ESP_OK)
@@ -223,11 +295,13 @@ static bool camera_init(void) {
   if (app_video_is_streaming())
     return true;
 
+  gray_camera = app_video_get_format() == APP_VIDEO_FMT_GREY;
   s.img_dsc = (lv_img_dsc_t){
-      .header = {.cf = LV_COLOR_FORMAT_RGB565,
+      .header = {.cf = gray_camera ? LV_COLOR_FORMAT_L8
+                                   : LV_COLOR_FORMAT_RGB565,
                  .w = CAMERA_WIDTH,
                  .h = CAMERA_HEIGHT},
-      .data_size = CAMERA_WIDTH * CAMERA_HEIGHT * 2,
+      .data_size = CAMERA_WIDTH * CAMERA_HEIGHT * (gray_camera ? 1 : 2),
       .data = NULL,
   };
 
@@ -246,10 +320,11 @@ static bool camera_init(void) {
   if (!camera_pipeline_start(&cam.pipeline, &cfg))
     return false;
 
-  // Apply the wider AE hysteresis + gain cap - without this, the sensor keeps
-  // its init-time +/-8% window and uncapped gain ceiling, which causes
-  // square-wave luminance pulsing under low-light, high-contrast scenes.
-  app_video_set_ae_target(80);
+  // The same exposure target as the scanner, so a capture looks like what
+  // the user saw there.  The page has the same -/+ and focus controls.
+  app_video_set_ae_target(settings_get_ae_target());
+  if (app_video_has_focus_motor())
+    app_video_auto_focus();
 
   return true;
 }
@@ -260,8 +335,12 @@ static void touch_event_cb(lv_event_t *e) {
     return;
 
   size_t pixel_count = CAMERA_WIDTH * CAMERA_HEIGHT;
-  float estimated_entropy = calculate_estimated_shannon_entropy(
-      s.current_display_buffer, pixel_count);
+  float estimated_entropy =
+      gray_camera
+          ? calculate_estimated_shannon_entropy_gray(s.current_display_buffer,
+                                                     pixel_count)
+          : calculate_estimated_shannon_entropy(s.current_display_buffer,
+                                                pixel_count);
 
   if (estimated_entropy < 0.0f) {
     dialog_show_error_timeout("Not enough memory to check estimated entropy",
@@ -282,7 +361,7 @@ static void touch_event_cb(lv_event_t *e) {
   // XOR-ing means a TRNG that could observe the frame still cannot steer the
   // result: it would have to invert SHA-256 to land on a chosen seed.
   uint8_t mixed[SHA256_LEN * 2];
-  size_t buffer_size = pixel_count * 2;
+  size_t buffer_size = pixel_count * (gray_camera ? 1 : 2);
   bool mixed_ok = false;
 
   if (wally_sha256(s.current_display_buffer, buffer_size, mixed, SHA256_LEN) ==
@@ -338,6 +417,30 @@ void capture_entropy_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
       theme_create_label(s.capture_screen, "Tap to capture", false);
   lv_obj_set_style_text_color(instruction, highlight_color(), 0);
   lv_obj_align(instruction, LV_ALIGN_BOTTOM_MID, 0, -theme_default_padding());
+
+  // Exposure by hand and a focus button: the picture is often too dark or
+  // too flat for the capture gate, and a frame that is out of focus has
+  // little detail to draw entropy from.
+  lv_obj_t *controls = lv_obj_create(s.capture_screen);
+  lv_obj_remove_style_all(controls);
+  lv_obj_set_size(controls, LV_PCT(80), 100);
+  lv_obj_align(controls, LV_ALIGN_BOTTOM_MID, 0, -120);
+  lv_obj_set_flex_flow(controls, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(controls, LV_FLEX_ALIGN_SPACE_EVENLY,
+                        LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_clear_flag(controls, LV_OBJ_FLAG_SCROLLABLE);
+
+  lv_obj_t *exp_down = theme_create_button(controls, LV_SYMBOL_MINUS, false);
+  lv_obj_set_size(exp_down, 200, 100);
+  lv_obj_add_event_cb(exp_down, exposure_down_cb, LV_EVENT_CLICKED, NULL);
+
+  lv_obj_t *focus_btn = theme_create_button(controls, "Focus", false);
+  lv_obj_set_size(focus_btn, 300, 100);
+  lv_obj_add_event_cb(focus_btn, focus_cb, LV_EVENT_CLICKED, NULL);
+
+  lv_obj_t *exp_up = theme_create_button(controls, LV_SYMBOL_PLUS, false);
+  lv_obj_set_size(exp_up, 200, 100);
+  lv_obj_add_event_cb(exp_up, exposure_up_cb, LV_EVENT_CLICKED, NULL);
 
   ui_create_back_button(s.capture_screen, back_btn_cb);
 
