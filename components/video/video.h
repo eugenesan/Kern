@@ -104,6 +104,14 @@ uint32_t app_video_get_buf_size(void);
 esp_err_t app_video_get_resolution(uint32_t *width, uint32_t *height);
 
 /**
+ * @brief Pixel format delivered to the frame callback.
+ *
+ * Linux/camd delivers APP_VIDEO_FMT_GREY (Y8); the ESP32-P4 pipeline
+ * delivers APP_VIDEO_FMT_RGB565 or RGB888.
+ */
+video_fmt_t app_video_get_format(void);
+
+/**
  * @brief Check whether the video stream is currently running.
  *
  * @return true when app_video_start() has succeeded and app_video_stop() has
@@ -177,6 +185,48 @@ bool app_video_has_focus_motor(void);
  * @return true if AE target tuning is supported, false otherwise.
  */
 bool app_video_has_ae_control(void);
+
+/**
+ * @brief Ask the camera for a fresh autofocus sweep.
+ *
+ * Focuses on what is in the middle of the frame, the way every phone
+ * camera focuses on what is tapped.
+ *
+ * @return ESP_OK on success, or ESP_FAIL on failure.
+ */
+esp_err_t app_video_refocus(void);
+
+/**
+ * @brief Ask the camera to re-focus quickly, refining the last good step.
+ *
+ * The whole range is searched only when there is no previous good focus,
+ * so this is cheap enough to repeat while aiming.
+ *
+ * @return ESP_OK on success, or ESP_FAIL on failure.
+ */
+esp_err_t app_video_refocus_cached(void);
+
+/**
+ * @brief Hand the lens back to the camera's own focus logic.
+ *
+ * Releases a fixed focus position set with app_video_set_focus(), so a
+ * lens that was focused by hand does not stay pinned.  Call this when a
+ * preview starts; a tap or the focus slider overrides it again.
+ *
+ * @return ESP_OK on success, or ESP_FAIL on failure.
+ */
+esp_err_t app_video_auto_focus(void);
+
+/**
+ * @brief Nudge the exposure by hand.
+ *
+ * Holds the auto-exposure still and moves the exposure by `delta` lines.
+ * A negative delta darkens the picture.
+ *
+ * @param delta Exposure change in lines.
+ * @return ESP_OK on success, or ESP_FAIL on failure.
+ */
+esp_err_t app_video_adjust_exposure(int32_t delta);
 
 /**
  * @brief Snap a crop dimension so PPA's Q4.4 scale lands an exact output.
