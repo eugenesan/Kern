@@ -4,6 +4,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wally_core.h>
+#include <secp256k1.h>
+#include <secp256k1_ecdh.h>
 #ifdef ESP_PLATFORM
 #include <esp_heap_caps.h>
 #endif
@@ -25,6 +27,37 @@ static void *policy_malloc(size_t size) {
                                    MALLOC_CAP_DEFAULT);
 #endif
   return default_malloc(size);
+}
+
+/* Raw ECDH x coordinate.  wally_ecdh() hashes the compressed point with
+ * SHA-256, but the SeedKeeper applet's secure channel feeds the x coordinate
+ * straight into its HMAC-SHA1 key derivation.  Keeping secp256k1 private to
+ * this component lets the applet layer stay free of secp256k1 headers. */
+static int ecdh_hash_x(unsigned char *output, const unsigned char *x32,
+                       const unsigned char *y32, void *data) {
+  (void)y32;
+  (void)data;
+  memcpy(output, x32, 32);
+  return 1;
+}
+
+int kern_ecdh_raw_x(const unsigned char *peer33, size_t peer33_len,
+                    const unsigned char *priv32, size_t priv32_len,
+                    unsigned char out[32]) {
+  static secp256k1_context *ctx;
+  secp256k1_pubkey pub;
+
+  if (!peer33 || peer33_len != 33 || !priv32 || priv32_len != 32 || !out)
+    return -1;
+  if (!ctx) {
+    ctx = secp256k1_context_create(SECP256K1_CONTEXT_SIGN |
+                                   SECP256K1_CONTEXT_VERIFY);
+    if (!ctx)
+      return -1;
+  }
+  if (!secp256k1_ec_pubkey_parse(ctx, &pub, peer33, 33))
+    return -1;
+  return secp256k1_ecdh(ctx, out, &pub, priv32, ecdh_hash_x, NULL) ? 0 : -1;
 }
 
 static void __attribute__((constructor)) init_secret_policy(void) {
