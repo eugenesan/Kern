@@ -103,7 +103,9 @@ VALIDATOR_KEYED_STUB_SRC = stubs/validator_keyed_stub.c
 SRCS_REG_PARSE = test_registry_parse.c
 TARGET_REG_PARSE = $(OUT)/test_registry_parse
 
-PSBT_SRC = ../psbt.c ../psbt_internal.h ../key.h $(PSBT_H) ../unified_sighash.c ../unified_sha256.c ../unified_sighash.h ../unified_sha256.h
+PSBT_C_SRCS = ../psbt_audit.c ../psbt_classify.c ../psbt_sign.c
+PSBT_SRC = $(PSBT_C_SRCS) ../psbt_internal.h ../key.h $(PSBT_H) \
+	../unified_sighash.c ../unified_sha256.c ../unified_sighash.h ../unified_sha256.h
 SRCS_PSBT_CLASSIFY = test_psbt_classify.c
 TARGET_PSBT_CLASSIFY = $(OUT)/test_psbt_classify
 PSBT_KEY_OBJ = $(OUT)/test_psbt_key.o
@@ -254,7 +256,7 @@ $(PSBT_KEY_OBJ): $(KEY_SRC) $(LIBWALLY)
 	$(CC) $(CFLAGS) $(TEST_INCS) -Dkey_get_fingerprint=key_get_fingerprint_raw -c -o $@ ../key.c
 
 $(TARGET_PSBT_CLASSIFY): $(SRCS_PSBT_CLASSIFY) ../settings.h $(PSBT_SRC) ../psbt_gate.c ../psbt_gate.h $(SS_SRC) $(KEY_SRC) $(REGISTRY_SRC) $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) $(DESCRIPTOR_CHECKSUM_SRC) $(DESCRIPTOR_PARSE_SRC) $(LIBWALLY) $(PSBT_KEY_OBJ) $(CRYPTO_INIT_LIB)
-	$(CC) $(CFLAGS) $(TEST_INCS) -DPSBT_TESTING -Wl,--wrap=malloc -Wl,--wrap=wally_psbt_signing_cache_disable -Wl,--wrap=wally_descriptor_to_script -o $@ $(SRCS_PSBT_CLASSIFY) $(PSBT_KEY_OBJ) ../ss_whitelist.c ../registry.c $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) ../psbt.c ../psbt_gate.c ../bip32_path.c ../script_templates.c ../descriptor_checksum.c ../descriptor_parse.c ../unified_sighash.c ../unified_sha256.c $(CRYPTO_INIT_LIB) $(LIBWALLY) -lmbedcrypto
+	$(CC) $(CFLAGS) $(TEST_INCS) -DPSBT_TESTING -Wl,--wrap=malloc -Wl,--wrap=wally_psbt_signing_cache_disable -Wl,--wrap=wally_descriptor_to_script -o $@ $(SRCS_PSBT_CLASSIFY) $(PSBT_KEY_OBJ) ../ss_whitelist.c ../registry.c $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) $(PSBT_C_SRCS) ../psbt_gate.c ../bip32_path.c ../script_templates.c ../descriptor_checksum.c ../descriptor_parse.c ../unified_sighash.c ../unified_sha256.c $(CRYPTO_INIT_LIB) $(LIBWALLY) -lmbedcrypto
 
 $(TARGET_PSBT_PARSE): $(SRCS_PSBT_PARSE) ../psbt_parse.c $(PSBT_H) $(LIBWALLY)
 	$(CC) $(CFLAGS) $(TEST_INCS) -o $@ $(SRCS_PSBT_PARSE) ../psbt_parse.c $(LIBWALLY) -lmbedcrypto
@@ -385,7 +387,7 @@ FUZZ_ITERATIONS ?= 20000
 
 $(OUT)/fuzz_psbt: $(FUZZ_DIR)/fuzz_psbt.c $(FUZZ_DIR)/fuzz_stubs.c $(FUZZ_DEPS) $(PSBT_SRC) $(REGISTRY_SRC) $(SS_SRC) $(KEY_SRC) $(BIP322_SRC) ../psbt_parse.c
 	$(CC) $(CFLAGS) $(TEST_INCS) -o $@ $(FUZZ_DIR)/fuzz_psbt.c $(FUZZ_DIR)/fuzz_stubs.c $(FUZZ_MAIN) \
-		../psbt.c ../psbt_parse.c ../bip322.c ../message_sign.c ../key.c ../registry.c \
+		$(PSBT_C_SRCS) ../psbt_parse.c ../bip322.c ../message_sign.c ../key.c ../registry.c \
 		../ss_whitelist.c ../bip32_path.c ../script_templates.c ../descriptor_checksum.c \
 		../descriptor_parse.c ../unified_sighash.c ../unified_sha256.c $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) \
 		$(LIBWALLY) -lmbedcrypto
