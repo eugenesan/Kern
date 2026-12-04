@@ -123,6 +123,9 @@ static lv_obj_t *ur_progress_bar = NULL;
 static lv_obj_t *ur_progress_indicator = NULL;
 static int ur_progress_bar_inner_width = 0;
 static void (*return_callback)(void) = NULL;
+// The tap that opened the page is released over it; it must not count as
+// a tap on the preview.
+static uint32_t page_opened_at;
 
 static lv_img_dsc_t img_refresh_dsc;
 static EventGroupHandle_t camera_event_group = NULL;
@@ -172,6 +175,17 @@ static bool has_ae_control = false;
 static volatile bool settings_active = false;
 
 static ppa_client_handle_t cam_ppa_client = NULL;
+// Linux/camd delivers Y8; the ESP32-P4 pipeline delivers RGB565/888 through
+// the PPA.  The gray path does its own crop/scale and skips the PPA.
+static bool gray_camera = false;
+/* Gray path decodes the full 800x800 crop at 1:1; the PPA path keeps the
+ * 600x600 decode frame.  Preview size is unchanged. */
+static uint32_t decode_frame_dim = DECODE_FRAME_SIZE;
+static uint32_t gray_w = 0, gray_h = 0;
+/* Gray preview size; Krux uses the full 1080-wide panel, not the PPA square. */
+static uint32_t preview_w = CAMERA_SCREEN_WIDTH;
+static uint32_t preview_h = CAMERA_SCREEN_HEIGHT;
+#define GRAY_PREVIEW_SIZE 1080
 
 // Camera callbacks in progress. Balanced on every path and never forced to
 // zero: camera_pipeline_idle() must not lie about one that is still running.
@@ -298,6 +312,105 @@ static void scan_profile_start(void) {
 #endif
 
 static void touch_event_cb(lv_event_t *e);
+/* Nearest-neighbour crop+scale for the Y8 path.  At 960 -> 600 a QR module
+ * still spans several pixels; the expensive part on this device was the
+ * RGB565 conversion, not this row walk. */
+/* Precomputed row/column maps.  The old per-pixel 64-bit divisions cost
+ * ~90 ms per frame at 960x960, which capped the preview at ~5 fps.  The
+ * geometry is constant for a session, so build the maps once. */
+static uint32_t *s_crop_xmap;
+static uint32_t *s_crop_ymap;
+static uint32_t s_crop_map_dw, s_crop_map_dh;
+static uint32_t s_crop_map_x, s_crop_map_y, s_crop_map_size;
+static bool s_crop_map_flip_x, s_crop_map_flip_y;
+
+static void gray_scale_crop(const uint8_t *src, uint32_t sw, uint32_t sh,
+                            uint32_t crop_x, uint32_t crop_y, uint32_t crop,
+                            uint8_t *dst, uint32_t dw, uint32_t dh,
+                            bool flip_x, bool flip_y) {
+  (void)sh;
+  if (!s_crop_xmap || !s_crop_ymap || s_crop_map_dw != dw ||
+      s_crop_map_dh != dh || s_crop_map_x != crop_x ||
+      s_crop_map_y != crop_y || s_crop_map_size != crop ||
+      s_crop_map_flip_x != flip_x || s_crop_map_flip_y != flip_y) {
+    free(s_crop_xmap);
+    free(s_crop_ymap);
+    s_crop_xmap = malloc((size_t)dw * sizeof(uint32_t));
+    s_crop_ymap = malloc((size_t)dh * sizeof(uint32_t));
+    s_crop_map_dw = dw;
+    s_crop_map_dh = dh;
+    s_crop_map_x = crop_x;
+    s_crop_map_y = crop_y;
+    s_crop_map_size = crop;
+    s_crop_map_flip_x = flip_x;
+    s_crop_map_flip_y = flip_y;
+    if (s_crop_xmap && s_crop_ymap) {
+      for (uint32_t x = 0; x < dw; x++) {
+        uint32_t sx = flip_x ? (dw - 1 - x) : x;
+        s_crop_xmap[x] = crop_x + (uint32_t)(((uint64_t)sx * crop) / dw);
+      }
+      for (uint32_t y = 0; y < dh; y++) {
+        uint32_t sy = flip_y ? (dh - 1 - y) : y;
+        s_crop_ymap[y] = crop_y + (uint32_t)(((uint64_t)sy * crop) / dh);
+      }
+    }
+  }
+  if (!s_crop_xmap || !s_crop_ymap)
+    return;
+  for (uint32_t y = 0; y < dh; y++) {
+    const uint8_t *row = src + (size_t)s_crop_ymap[y] * sw;
+    uint8_t *out = dst + (size_t)y * dw;
+    for (uint32_t x = 0; x < dw; x++)
+      out[x] = row[s_crop_xmap[x]];
+  }
+}
+
+static void gray_frame_operation(const uint8_t *buf, uint32_t w, uint32_t h) {
+  if (!gray_w || !gray_h || w != gray_w || h != gray_h)
+    return;
+
+  int decode_index = -1;
+  portENTER_CRITICAL_SAFE(&pool_lock);
+  decode_index = frame_pool_acquire(&decode_pool);
+  portEXIT_CRITICAL_SAFE(&pool_lock);
+  if (decode_index < 0) {
+    PROFILE_COUNT(no_buffer);
+    return;
+  }
+
+  /* The decoder gets the whole sensor frame at native size: a QR anywhere
+   * in view is found, and the modules keep every captured pixel. */
+  uint8_t *decode_frame = decode_buffers[decode_index];
+  memcpy(decode_frame, buf, (size_t)w * h);
+
+  int preview_index;
+  portENTER_CRITICAL_SAFE(&pool_lock);
+  preview_index = frame_pool_acquire(&preview_pool);
+  portEXIT_CRITICAL_SAFE(&pool_lock);
+  if (preview_index >= 0) {
+    /* Preview stays a centred square for aiming; it is not what limits the
+     * decoder any more. */
+    uint32_t crop = w < h ? w : h;
+    if (crop > CAMERA_SCREEN_WIDTH)
+      crop = CAMERA_SCREEN_WIDTH;
+    uint32_t ox = (w - crop) / 2;
+    uint32_t oy = (h - crop) / 2;
+    /* The sensor is mounted rotated relative to the panel; flip both axes
+     * for the preview, as Krux does.  The decoder keeps the raw frame. */
+    gray_scale_crop(buf, w, h, ox, oy, crop, preview_buffers[preview_index],
+                    preview_w, preview_h, true, true);
+    portENTER_CRITICAL_SAFE(&pool_lock);
+    frame_pool_finish(&preview_pool, preview_index);
+    portEXIT_CRITICAL_SAFE(&pool_lock);
+  }
+
+  portENTER_CRITICAL_SAFE(&pool_lock);
+  frame_pool_finish(&decode_pool, decode_index);
+  portEXIT_CRITICAL_SAFE(&pool_lock);
+  if (qr_frame_ready)
+    xSemaphoreGive(qr_frame_ready);
+}
+
 static void camera_video_frame_operation(uint8_t *camera_buf,
                                          uint8_t camera_buf_index,
                                          uint32_t camera_buf_hes,
@@ -498,6 +611,10 @@ static void present_pending_preview(void) {
 
   img_refresh_dsc.data = preview_buffers[index];
   lv_img_set_src(camera_img, &img_refresh_dsc);
+  /* The gray path reuses the same few preview buffers, and LVGL keys the
+   * image by the descriptor pointer; invalidate so a rewritten buffer is
+   * actually drawn. */
+  lv_obj_invalidate(camera_img);
   PROFILE_COUNT(presented);
   // Active scanning counts as activity: hold off screensaver/session lock
   lv_display_trigger_activity(NULL);
@@ -526,7 +643,30 @@ static void completion_timer_cb(lv_timer_t *timer) {
   }
 }
 
+/* A tap focuses, the way every phone camera does it.  Leaving the page is
+ * the back arrow's job now, so the two do not fight over the same touch. */
 static void touch_event_cb(lv_event_t *e) {
+  (void)e;
+  if (closing || settings_overlay)
+    return;
+  if (lv_tick_elaps(page_opened_at) < 500)
+    return;
+  (void)app_video_refocus();
+}
+
+/* The manual exposure strip at the bottom of the preview. */
+static void exposure_down_cb(lv_event_t *e) {
+  (void)e;
+  (void)app_video_adjust_exposure(-0x100);
+}
+
+static void exposure_up_cb(lv_event_t *e) {
+  (void)e;
+  (void)app_video_adjust_exposure(0x100);
+}
+
+static void back_btn_cb(lv_event_t *e) {
+  (void)e;
   if (closing || settings_overlay)
     return;
   closing = true;
@@ -686,12 +826,13 @@ static bool allocate_frame_buffers(void) {
 
   // The PPA checks the size it is handed, not just the allocation.
   const size_t line = CONFIG_CACHE_L2_CACHE_LINE_SIZE;
-  decode_buffer_size =
-      (YUV420_FRAME_BYTES(DECODE_FRAME_SIZE, DECODE_FRAME_SIZE) + line - 1) &
-      ~(line - 1);
-  preview_buffer_size =
-      ((size_t)CAMERA_SCREEN_WIDTH * CAMERA_SCREEN_HEIGHT * 2 + line - 1) &
-      ~(line - 1);
+  size_t decode_bytes =
+      gray_camera ? (size_t)gray_w * gray_h
+                  : YUV420_FRAME_BYTES(DECODE_FRAME_SIZE, DECODE_FRAME_SIZE);
+  size_t preview_bytes =
+      (size_t)preview_w * preview_h * (gray_camera ? 1 : 2);
+  decode_buffer_size = (decode_bytes + line - 1) & ~(line - 1);
+  preview_buffer_size = (preview_bytes + line - 1) & ~(line - 1);
 
   for (size_t i = 0; i < FRAME_POOL_SIZE; i++) {
     decode_buffers[i] = allocate_buffer_with_fallback(decode_buffer_size);
@@ -751,12 +892,22 @@ static void qr_decode_task(void *pvParameters) {
   k_quirc_result_t qr_result;
   qr_progress_update_t progress_update = {0};
   uint8_t passes_since_yield = 0;
+  // A code that is not being read, after the exposure has had time to
+  // settle on the scene, is a focus problem: ask for a sweep.  It is not
+  // asked for again straight away, and a sweep that kept repeating would
+  // never let the code be read, so only a couple are tried before the
+  // user taps the preview.
+  int no_decode_frames = 0;
+  int sweeps_requested = 0;
+  uint32_t last_sweep_ms = 0;
 #if CONFIG_KERN_SCAN_PROFILING
   uint32_t last_payload_hash = 0;
   int last_part_index = -1;
 #endif
 
   while (true) {
+    bool decoded_this_frame = false;
+
     if (closing || destruction_in_progress)
       break;
 
@@ -778,8 +929,11 @@ static void qr_decode_task(void *pvParameters) {
     uint8_t *qr_buf = k_quirc_begin(qr_decoder, NULL, NULL);
     if (qr_buf) {
       PROFILE_START(gray);
-      yuv420_extract_luma(decode_buffers[frame], DECODE_FRAME_SIZE,
-                          DECODE_FRAME_SIZE, qr_buf);
+      if (gray_camera)
+        memcpy(qr_buf, decode_buffers[frame], (size_t)gray_w * gray_h);
+      else
+        yuv420_extract_luma(decode_buffers[frame], DECODE_FRAME_SIZE,
+                            DECODE_FRAME_SIZE, qr_buf);
       PROFILE_END(gray);
       PROFILE_START(identify);
       k_quirc_end(qr_decoder, false);
@@ -841,6 +995,7 @@ static void qr_decode_task(void *pvParameters) {
 #endif
 
           if (part_index >= 0 || qr_parser->total == 1) {
+            decoded_this_frame = true;
             progress_update.format = qr_parser->format;
             bool publish_progress = (qr_parser->format == FORMAT_PMOFN ||
                                      qr_parser->format == FORMAT_BBQR) &&
@@ -886,6 +1041,21 @@ static void qr_decode_task(void *pvParameters) {
       // mnemonic or PSBT fragment - now lives only here, on a task stack that
       // outlives the scan.
       secure_memzero(&qr_result, sizeof(qr_result));
+    }
+
+    if (decoded_this_frame) {
+      no_decode_frames = 0;
+    } else if (!settings_active && !closing) {
+      no_decode_frames++;
+      if (no_decode_frames >= 15 && sweeps_requested < 2 &&
+          lv_tick_elaps(last_sweep_ms) > 5000) {
+        last_sweep_ms = lv_tick_get();
+        no_decode_frames = 0;
+        if (sweeps_requested++ == 0)
+          app_video_refocus();
+        else
+          app_video_refocus_cached();
+      }
     }
 
     if (++passes_since_yield >= QR_DECODE_PASSES_PER_YIELD) {
@@ -1119,6 +1289,13 @@ static void camera_video_frame_operation(uint8_t *camera_buf,
     settings_frame_count = 0;
   }
 
+  if (gray_camera) {
+    if (camera_buf)
+      gray_frame_operation(camera_buf, camera_buf_hes, camera_buf_ves);
+    __atomic_sub_fetch(&active_frame_operations, 1, __ATOMIC_SEQ_CST);
+    return;
+  }
+
   static bool resolution_mismatch_logged = false;
   if (!resolution_mismatch_logged && (camera_buf_hes != CAMERA_INPUT_WIDTH ||
                                       camera_buf_ves != CAMERA_INPUT_HEIGHT)) {
@@ -1271,20 +1448,37 @@ static bool camera_init(void) {
 
   xEventGroupSetBits(camera_event_group, CAMERA_EVENT_TASK_RUN);
 
+  gray_camera = app_video_get_format() == APP_VIDEO_FMT_GREY;
+  decode_frame_dim = DECODE_FRAME_SIZE;
+  if (gray_camera) {
+    uint32_t width = 0, height = 0;
+    if (app_video_get_resolution(&width, &height) != ESP_OK || !width ||
+        !height) {
+      width = 960;
+      height = 1280;
+    }
+    gray_w = width;
+    gray_h = height;
+  }
   img_refresh_dsc = (lv_img_dsc_t){
-      .header = {.cf = LV_COLOR_FORMAT_RGB565,
-                 .w = CAMERA_SCREEN_WIDTH,
-                 .h = CAMERA_SCREEN_HEIGHT},
-      .data_size = CAMERA_SCREEN_WIDTH * CAMERA_SCREEN_HEIGHT * 2,
+      .header = {.cf = gray_camera ? LV_COLOR_FORMAT_L8
+                                   : LV_COLOR_FORMAT_RGB565,
+                 .w = preview_w,
+                 .h = preview_h},
+      .data_size = preview_w * preview_h * (gray_camera ? 1 : 2),
       .data = NULL,
   };
 
   if (!allocate_frame_buffers())
     return false;
 
-  if (!qr_decoder_init(DECODE_FRAME_SIZE, DECODE_FRAME_SIZE)) {
+  if (!qr_decoder_init(gray_camera ? gray_w : decode_frame_dim,
+                       gray_camera ? gray_h : decode_frame_dim)) {
     ESP_LOGE(TAG, "Failed to initialize QR decoder");
   }
+
+  if (gray_camera)
+    return app_video_start(camera_video_frame_operation, 0) == ESP_OK;
 
   // The PPA scales every frame twice: to the decode frame, then the preview.
   // A preview pass can still be pending when the next decode pass is queued.
@@ -1316,7 +1510,11 @@ static bool camera_init(void) {
     app_video_set_ae_target(settings_get_ae_target());
   }
   if (has_focus_motor) {
-    app_video_set_focus(settings_get_focus_position());
+    // A fixed lens position switches the autofocus sweep off in camd, so
+    // the page could open on whatever step the Focus slider last left
+    // behind.  Release it: the lens stays where the camera focused it, and
+    // a tap or the slider overrides it again.
+    app_video_auto_focus();
   }
 
   return true;
@@ -1337,6 +1535,7 @@ void qr_scanner_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
 #endif
 
   return_callback = return_cb;
+  page_opened_at = lv_tick_get();
   closing = false;
   sequence_in_progress = false;
   scan_completed = false;
@@ -1366,8 +1565,15 @@ void qr_scanner_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
   lv_obj_add_event_cb(qr_scanner_screen, touch_event_cb, LV_EVENT_CLICKED,
                       NULL);
 
+  if (app_video_get_format() == APP_VIDEO_FMT_GREY) {
+    preview_w = GRAY_PREVIEW_SIZE;
+    preview_h = GRAY_PREVIEW_SIZE;
+  } else {
+    preview_w = CAMERA_SCREEN_WIDTH;
+    preview_h = CAMERA_SCREEN_HEIGHT;
+  }
   lv_obj_t *frame_buffer = lv_obj_create(qr_scanner_screen);
-  lv_obj_set_size(frame_buffer, CAMERA_SCREEN_WIDTH, CAMERA_SCREEN_HEIGHT);
+  lv_obj_set_size(frame_buffer, preview_w, preview_h);
   lv_obj_center(frame_buffer);
   lv_obj_set_style_bg_opa(frame_buffer, LV_OPA_TRANSP, 0);
   lv_obj_set_style_border_width(frame_buffer, 0, 0);
@@ -1377,7 +1583,7 @@ void qr_scanner_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
   lv_obj_add_event_cb(frame_buffer, touch_event_cb, LV_EVENT_CLICKED, NULL);
 
   camera_img = lv_img_create(frame_buffer);
-  lv_obj_set_size(camera_img, CAMERA_SCREEN_WIDTH, CAMERA_SCREEN_HEIGHT);
+  lv_obj_set_size(camera_img, preview_w, preview_h);
   lv_obj_center(camera_img);
   lv_obj_clear_flag(camera_img, LV_OBJ_FLAG_SCROLLABLE);
   lv_obj_set_style_bg_color(camera_img, bg_color(), 0);
@@ -1387,6 +1593,34 @@ void qr_scanner_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
       theme_create_label(qr_scanner_screen, "QR Scanner", false);
   theme_apply_label(title_label, true);
   lv_obj_align(title_label, LV_ALIGN_TOP_MID, 0, 8);
+
+  /* Leaving the page is the back arrow's job: a tap on the preview
+   * focuses now, as it does on every phone camera. */
+  ui_create_back_button(qr_scanner_screen, back_btn_cb);
+
+  lv_obj_t *hint =
+      theme_create_label(qr_scanner_screen, "Tap to focus", false);
+  theme_apply_label(hint, true);
+  lv_obj_align(hint, LV_ALIGN_BOTTOM_MID, 0, -170);
+
+  /* The manual exposure strip: the picture is often too dark or too
+   * bright for the auto-exposure to get right on its own. */
+  lv_obj_t *exp_bar = lv_obj_create(qr_scanner_screen);
+  lv_obj_remove_style_all(exp_bar);
+  lv_obj_set_size(exp_bar, LV_PCT(60), 110);
+  lv_obj_align(exp_bar, LV_ALIGN_BOTTOM_MID, 0, -40);
+  lv_obj_set_flex_flow(exp_bar, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(exp_bar, LV_FLEX_ALIGN_SPACE_EVENLY,
+                        LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_clear_flag(exp_bar, LV_OBJ_FLAG_SCROLLABLE);
+
+  lv_obj_t *exp_down = theme_create_button(exp_bar, LV_SYMBOL_MINUS, true);
+  lv_obj_set_size(exp_down, 200, 100);
+  lv_obj_add_event_cb(exp_down, exposure_down_cb, LV_EVENT_CLICKED, NULL);
+
+  lv_obj_t *exp_up = theme_create_button(exp_bar, LV_SYMBOL_PLUS, true);
+  lv_obj_set_size(exp_up, 200, 100);
+  lv_obj_add_event_cb(exp_up, exposure_up_cb, LV_EVENT_CLICKED, NULL);
 
   if (has_ae_control || has_focus_motor) {
     lv_obj_t *settings_btn =
