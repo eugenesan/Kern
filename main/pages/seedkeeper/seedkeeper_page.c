@@ -218,9 +218,22 @@ static void hide_progress(void) {
   }
 }
 
+static void back_cb(lv_event_t *e);
+
 static void show_progress(const char *title, const char *text) {
   hide_progress();
   progress_dialog = dialog_show_progress(title, text, DIALOG_STYLE_OVERLAY);
+  if (!progress_dialog)
+    return;
+  /* The overlay hides the page's back arrow; give the user a way out of a
+   * blocking NFC bring-up. */
+  lv_obj_t *cancel =
+      theme_create_button(progress_dialog, "Cancel", true);
+  if (cancel) {
+    lv_obj_set_size(cancel, theme_button_width(), theme_button_height());
+    lv_obj_align(cancel, LV_ALIGN_BOTTOM_MID, 0, -40);
+    lv_obj_add_event_cb(cancel, back_cb, LV_EVENT_CLICKED, NULL);
+  }
 }
 
 void seedkeeper_page_hide_error(void) {
