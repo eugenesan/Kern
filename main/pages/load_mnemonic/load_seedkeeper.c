@@ -20,8 +20,10 @@
 #include "../../utils/secure_mem.h"
 #include "../../utils/session_cleanup.h"
 #include "../../utils/worker_task.h"
+#include "nfc.h"
 #include "seedkeeper.h"
 #include <kern_wally.h>
+#include <esp_log.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <unistd.h>
@@ -76,15 +78,27 @@ static int nfc_transmit(void *ctx, const uint8_t *apdu, size_t apdu_len,
                              sw1, sw2);
 }
 
+static int nfc_reactivate(void *ctx) {
+  return kern_nfc_bring_up((kern_nfc_t *)ctx);
+}
+
 static void klog(const char *fmt, ...) {
+  va_list ap;
+#if defined(ESP_PLATFORM)
+  char line[192];
+  va_start(ap, fmt);
+  vsnprintf(line, sizeof(line), fmt, ap);
+  va_end(ap);
+  ESP_LOGI("SEEDKEEPER", "%s", line);
+#else
   int fd = open("/dev/kmsg", O_WRONLY);
   if (fd >= 0) {
-    va_list ap;
     va_start(ap, fmt);
     vdprintf(fd, fmt, ap);
     va_end(ap);
     close(fd);
   }
+#endif
 }
 
 static void set_error(const char *text) {
@@ -284,7 +298,10 @@ static void card_work(void) {
     return;
   }
   klog("kern-nexus seedkeeper: tag active\n");
-  seedkeeper_init(&sk, (kern_nfc_transport_t){nfc_transmit}, &nfc);
+  seedkeeper_init(&sk,
+                   (kern_seedkeeper_transport_t){.transmit = nfc_transmit,
+                                                 .reactivate = nfc_reactivate},
+                   &nfc);
   if (seedkeeper_refresh(&sk) != 0) {
     klog("kern-nexus seedkeeper: select failed sw=%04x\n", sk.last_sw);
     set_error("Card communication failed");

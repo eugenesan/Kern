@@ -13,6 +13,7 @@
 #include "../../utils/secure_mem.h"
 #include "../../utils/session_cleanup.h"
 #include "../../utils/worker_task.h"
+#include <esp_log.h>
 #include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -57,14 +58,22 @@ static void show_pin_input(void);
 static void pin_ready_cb(lv_event_t *e);
 
 void seedkeeper_page_log(const char *fmt, ...) {
+  va_list ap;
+#if defined(ESP_PLATFORM)
+  char line[192];
+  va_start(ap, fmt);
+  vsnprintf(line, sizeof(line), fmt, ap);
+  va_end(ap);
+  ESP_LOGI("SEEDKEEPER", "%s", line);
+#else
   int fd = open("/dev/kmsg", O_WRONLY);
   if (fd >= 0) {
-    va_list ap;
     va_start(ap, fmt);
     vdprintf(fd, fmt, ap);
     va_end(ap);
     close(fd);
   }
+#endif
 }
 
 void seedkeeper_page_describe_status(uint16_t sw, char *buf, size_t cap) {
@@ -82,6 +91,10 @@ static int nfc_transmit(void *ctx, const uint8_t *apdu, size_t apdu_len,
                         uint8_t *sw2) {
   return kern_nfc_transceive((kern_nfc_t *)ctx, apdu, apdu_len, resp, resp_len,
                              sw1, sw2);
+}
+
+static int nfc_reactivate(void *ctx) {
+  return kern_nfc_bring_up((kern_nfc_t *)ctx);
 }
 
 /* Selects the applet, reads its status and verifies the PIN.  The NFC
@@ -144,7 +157,10 @@ int seedkeeper_card_open(seedkeeper_card_t *c, const char *pin, char *err,
     return -1;
   }
   seedkeeper_page_log("kern-nexus seedkeeper: tag active\n");
-  seedkeeper_init(&c->sk, (kern_nfc_transport_t){nfc_transmit}, &c->nfc);
+  seedkeeper_init(&c->sk,
+                   (kern_seedkeeper_transport_t){.transmit = nfc_transmit,
+                                                 .reactivate = nfc_reactivate},
+                   &c->nfc);
   return card_login(c, err, err_cap);
 }
 
@@ -162,7 +178,10 @@ int seedkeeper_card_relogin(seedkeeper_card_t *c, char *err, size_t err_cap) {
     snprintf(err, err_cap, "No card found");
     return -1;
   }
-  seedkeeper_init(&c->sk, (kern_nfc_transport_t){nfc_transmit}, &c->nfc);
+  seedkeeper_init(&c->sk,
+                   (kern_seedkeeper_transport_t){.transmit = nfc_transmit,
+                                                 .reactivate = nfc_reactivate},
+                   &c->nfc);
   return card_login(c, err, err_cap);
 }
 

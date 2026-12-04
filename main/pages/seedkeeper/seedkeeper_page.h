@@ -17,6 +17,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "nfc.h"
 #include "seedkeeper.h"
 
 /* --- the card session -------------------------------------------------- */
