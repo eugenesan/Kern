@@ -572,7 +572,7 @@ void load_seedkeeper_page_create(lv_obj_t *parent, void (*return_cb)(void),
   selected_header = 0;
   memset(headers, 0, sizeof(headers));
   memset(&sk, 0, sizeof(sk));
-  memset(pin, 0, sizeof(pin));
+  secure_memzero(pin, sizeof(pin));
   nfc.fd = -1;
   work_kind = WORK_NONE;
   working = false;
@@ -630,8 +630,8 @@ void load_seedkeeper_page_destroy(void) {
   }
   kern_nfc_close(&nfc);
   memset(&sk, 0, sizeof(sk));
-  memset(pin, 0, sizeof(pin));
-  memset(work_passphrase, 0, sizeof(work_passphrase));
+  secure_memzero(pin, sizeof(pin));
+  secure_memzero(work_passphrase, sizeof(work_passphrase));
   SECURE_FREE_STRING(work_mnemonic);
   work_has_passphrase = false;
   return_callback = NULL;
