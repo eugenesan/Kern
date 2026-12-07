@@ -20,6 +20,14 @@
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef KERN_BARE_INIT
+#include <fcntl.h>
+#include <linux/fb.h>
+#include <linux/reboot.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/syscall.h>
+#endif
 
 const char *esp_err_to_name(esp_err_t code) {
     switch (code) {
@@ -96,8 +104,34 @@ void esp_fill_random(void *buf, size_t len) {
 /* --- esp_system --- */
 
 void esp_restart(void) {
+#ifdef KERN_BARE_INIT
+    /* Bare boot (kern as PID 1): exit() would panic the kernel
+     * ("Attempted to kill init").  Clear the framebuffer so the last
+     * frame does not survive into the next boot's splash, then reboot
+     * for real.  Never returns. */
+    int fd = open("/dev/fb0", O_RDWR);
+    if (fd >= 0) {
+        struct fb_fix_screeninfo fix;
+        if (ioctl(fd, FBIOGET_FSCREENINFO, &fix) == 0 && fix.smem_len > 0) {
+            void *p = mmap(NULL, fix.smem_len, PROT_READ | PROT_WRITE,
+                           MAP_SHARED, fd, 0);
+            if (p != MAP_FAILED) {
+                memset(p, 0, fix.smem_len);
+                msync(p, fix.smem_len, MS_SYNC);
+                munmap(p, fix.smem_len);
+            }
+        }
+        close(fd);
+    }
+    sync();
+    syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2,
+            LINUX_REBOOT_CMD_RESTART, NULL);
+    for (;;)
+        pause();
+#else
     fprintf(stderr, "[SIM] esp_restart() called — exiting\n");
     exit(0);
+#endif
 }
 
 void esp_chip_info(esp_chip_info_t *out_info) {
