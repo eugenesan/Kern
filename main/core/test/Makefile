@@ -232,7 +232,7 @@ all: $(TARGET_DERIV) $(TARGET_SS_PARSE) $(TARGET_SS_WHITELISTED) $(TARGET_SS_REG
 
 $(LIBWALLY): $(WALLY_SRC) $(WALLY_DEPS) $(WALLY_DIR)/kern_wally.c $(WALLY_DIR)/kern_wally.h $(ROOT)/components/secure_memory/secret_alloc.c $(ROOT)/components/secure_memory/include/secure_memory.h Makefile
 	$(CC) $(CFLAGS) $(WALLY_CFLAGS) -c -o $(OUT)/combined.o $<
-	$(CC) $(CFLAGS) -I$(WALLY_INC) -I$(ROOT)/components/secure_memory/include -c -o $(OUT)/kern_wally.o $(WALLY_DIR)/kern_wally.c
+	$(CC) $(CFLAGS) -I$(WALLY_INC) -I$(WALLY_DIR)/upstream/src/secp256k1/include -I$(ROOT)/components/secure_memory/include -c -o $(OUT)/kern_wally.o $(WALLY_DIR)/kern_wally.c
 	$(CC) $(CFLAGS) -I$(ROOT)/components/secure_memory/include -c -o $(OUT)/secret_alloc.o $(ROOT)/components/secure_memory/secret_alloc.c
 	ar rcs $@ $(OUT)/combined.o $(OUT)/kern_wally.o $(OUT)/secret_alloc.o
 
