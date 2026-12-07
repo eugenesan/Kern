@@ -95,6 +95,10 @@ void seedkeeper_page_run(const char *progress_text, seedkeeper_op_fn step,
                          bool retry_on_link_loss, void (*done)(void *ctx),
                          void *ctx);
 
+/* Ask for the PIN again (shows the PIN field; the next entry re-opens
+ * the card).  Used after a PIN error or on return from a later screen. */
+void seedkeeper_page_show_pin(void);
+
 /* Shows an error panel on the page.  `retry` may be NULL for an error
  * without a way forward. */
 void seedkeeper_page_error(const char *text, void (*retry)(void));

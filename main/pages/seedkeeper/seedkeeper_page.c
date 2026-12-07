@@ -427,6 +427,15 @@ static void show_pin_input(void) {
   ui_text_input_show(&pin_input);
 }
 
+/* Ask for the PIN again: shows the PIN field and makes the next entry
+ * run the full card-open step.  Flows call this after a PIN error or when
+ * the user comes back from a later screen. */
+void seedkeeper_page_show_pin(void) {
+  defer_card_open = false;
+  seedkeeper_page_hide_error();
+  show_pin_input();
+}
+
 static void pin_ready_cb(lv_event_t *e) {
   (void)e;
   const char *text = lv_textarea_get_text(pin_input.textarea);
