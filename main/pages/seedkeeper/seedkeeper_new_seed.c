@@ -1,10 +1,12 @@
 /*
  * New seed from a SeedKeeper card.
  *
- * The card is the entropy source: INS A0 makes it generate 32 random
- * bytes, which the device turns into a 24-word BIP-39 mnemonic.  The card
- * keeps a BIP-39 Masterseed of that mnemonic, so "Load Mnemonic -> From
- * SeedKeeper" finds the same wallet again.
+ * Entropy is mixed on the card: INS A3 generates the secret from the
+ * card's RNG plus 32 bytes of device randomness supplied here, so a
+ * fake or backdoored card cannot dictate a seed the attacker knows.
+ * The device turns the exported bytes into a 24-word BIP-39 mnemonic.
+ * The card keeps a BIP-39 Masterseed of that mnemonic, so "Load
+ * Mnemonic -> From SeedKeeper" finds the same wallet again.
  *
  * A generated seed carries no passphrase: the card's Masterseed is derived
  * from the entropy alone, and the device loads exactly what the card
@@ -21,6 +23,7 @@
 #include "../../utils/secure_mem.h"
 #include "../../utils/session_cleanup.h"
 #include "seedkeeper_page.h"
+#include "../../core/crypto_utils.h"
 #include <kern_wally.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -165,9 +168,19 @@ static int step_generate(seedkeeper_card_t *c, void *ctx, char *err,
 
   (void)ctx;
 
-  rc = seedkeeper_generate_masterseed(&c->sk, SEED_BYTES, RAW_LABEL,
-                                       SEEDKEEPER_EXPORT_PLAINTEXT_ALLOWED,
-                                       &id, fingerprint);
+  {
+    uint8_t device_entropy[SEED_BYTES];
+    if (crypto_random_bytes(device_entropy, sizeof(device_entropy)) !=
+        CRYPTO_OK) {
+      snprintf(err, err_cap, "Device randomness unavailable");
+      return -1;
+    }
+    rc = seedkeeper_generate_random_secret(
+        &c->sk, SEED_BYTES, RAW_LABEL, SEEDKEEPER_EXPORT_PLAINTEXT_ALLOWED,
+        SEEDKEEPER_TYPE_MASTERSEED, SEEDKEEPER_SUBTYPE_BIP39,
+        device_entropy, sizeof(device_entropy), 1, &id, fingerprint);
+    secure_memzero(device_entropy, sizeof(device_entropy));
+  }
   if (rc != 0) {
     seedkeeper_page_describe_status(c->sk.last_sw, err, err_cap);
     return -1;

@@ -6,6 +6,7 @@
 
 #include "seedkeeper_page.h"
 
+#include "../../core/settings.h"
 #include "../../ui/dialog.h"
 #include "../../ui/input_helpers.h"
 #include "../../ui/menu.h"
@@ -106,9 +107,16 @@ static int card_login(seedkeeper_card_t *c, char *err, size_t err_cap) {
     seedkeeper_page_describe_status(c->sk.last_sw, err, err_cap);
     return -1;
   }
+  /* Pairing latch: once this device has used a secure-channel card,
+   * plaintext-mode cards are refused for PIN/secret operations. */
+  seedkeeper_require_secure_channel(&c->sk,
+                                    settings_get_seedkeeper_sc_required());
   if (seedkeeper_card_status(&c->sk, &status) != 0) {
     seedkeeper_page_describe_status(c->sk.last_sw, err, err_cap);
     return -1;
+  }
+  if (status.needs_secure_channel) {
+    settings_set_seedkeeper_sc_required(true);
   }
   seedkeeper_page_log("kern-nexus seedkeeper: applet v%u.%u, setup=%d, sc=%d\n",
        status.applet_major, status.applet_minor, status.setup_done,

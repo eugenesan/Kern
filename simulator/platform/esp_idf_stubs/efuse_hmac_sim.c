@@ -2,23 +2,63 @@
  * eFuse and HMAC simulator stubs
  *
  * Simulates eFuse KEY5 as "always provisioned for HMAC_UP".
- * HMAC computation uses mbedTLS HMAC-SHA256 with a deterministic test key.
+ *
+ * The HMAC key is a per-device random secret: generated on first use
+ * (or supplied by pin.c's provisioning path via esp_efuse_write_key)
+ * and persisted next to the other simulator state.  On the Nexus 5
+ * this file lives in kern's state directory -- readable by anyone with
+ * /data access, so it provides per-device uniqueness (no universal
+ * precomputed PIN table, device-bound anti-phishing words), NOT
+ * protection against an attacker who copies the whole state.  Without
+ * hardware-backed secret storage no stronger property is available;
+ * see docs/design.md (threat model).
  */
 
 #include "esp_efuse.h"
 #include "esp_hmac.h"
+#include "esp_random.h"
 #include "sim_nvs.h"
 #include <mbedtls/md.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 
-/* 32-byte deterministic test key — stable across simulator restarts */
-static const uint8_t SIM_HMAC_KEY[32] = {
-    0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42,
-    0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42,
-    0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42,
-    0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42, 0x42,
-};
+static uint8_t s_hmac_key[32];
+static bool s_hmac_key_loaded = false;
+
+static void hmac_key_path(char *buf, size_t n) {
+  snprintf(buf, n, "%s/efuse_hmac.key", sim_nvs_get_data_dir());
+}
+
+static void hmac_key_save(void) {
+  char path[512];
+  hmac_key_path(path, sizeof(path));
+  FILE *f = fopen(path, "wb");
+  if (!f)
+    return;
+  fwrite(s_hmac_key, 1, sizeof(s_hmac_key), f);
+  fclose(f);
+  chmod(path, 0600);
+}
+
+static const uint8_t *hmac_key(void) {
+  if (s_hmac_key_loaded)
+    return s_hmac_key;
+  s_hmac_key_loaded = true;
+  char path[512];
+  hmac_key_path(path, sizeof(path));
+  FILE *f = fopen(path, "rb");
+  if (f) {
+    if (fread(s_hmac_key, 1, sizeof(s_hmac_key), f) == sizeof(s_hmac_key)) {
+      fclose(f);
+      return s_hmac_key;
+    }
+    fclose(f);
+  }
+  esp_fill_random(s_hmac_key, sizeof(s_hmac_key));
+  hmac_key_save();
+  return s_hmac_key;
+}
 
 /* Per-block state. KEY5 starts provisioned so pin.c uses the HMAC path by
  * default; KEY4 starts unprovisioned so the NVS-encryption consent flow in
@@ -85,8 +125,13 @@ bool esp_efuse_key_block_unused(esp_efuse_block_t block) {
 esp_err_t esp_efuse_write_key(esp_efuse_block_t block,
                                esp_efuse_purpose_t purpose,
                                const void *key, size_t key_size) {
-    (void)key;
-    (void)key_size;
+    /* Provisioning path (pin.c supplies a fresh random key): persist
+     * it as the device HMAC secret. */
+    if (key && key_size >= sizeof(s_hmac_key)) {
+      memcpy(s_hmac_key, key, sizeof(s_hmac_key));
+      s_hmac_key_loaded = true;
+      hmac_key_save();
+    }
     efuse_load();
     if (block >= 0 && block < SIM_EFUSE_BLOCKS) {
         s_purpose[block]     = purpose;
@@ -120,7 +165,7 @@ esp_err_t esp_hmac_calculate(hmac_key_id_t key_id,
     if (!md) return ESP_FAIL;
 
     int ret = mbedtls_md_hmac(md,
-                               SIM_HMAC_KEY, sizeof(SIM_HMAC_KEY),
+                               hmac_key(), sizeof(s_hmac_key),
                                (const unsigned char *)message, message_len,
                                (unsigned char *)hmac);
     return (ret == 0) ? ESP_OK : ESP_FAIL;
