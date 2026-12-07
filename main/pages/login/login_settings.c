@@ -6,6 +6,7 @@
 #include "../../ui/dropdown_page.h"
 #include "../../ui/input_helpers.h"
 #include "../../ui/menu.h"
+#include "../../ui/nav.h"
 #include "../../ui/session.h"
 #include "../../ui/theme_widgets.h"
 #include "../../utils/session_cleanup.h"
@@ -165,16 +166,9 @@ static void self_test_cb(void) {
 
 // ── SeedKeeper ──
 
-static void seedkeeper_return_cb(void) {
-  seedkeeper_hub_page_destroy();
-  ui_menu_show(settings_menu);
-}
+UI_NAV_SIMPLE_OPS(seedkeeper_hub_ops, seedkeeper_hub_page);
 
-static void seedkeeper_cb(void) {
-  ui_menu_hide(settings_menu);
-  seedkeeper_hub_page_create(lv_screen_active(), seedkeeper_return_cb);
-  seedkeeper_hub_page_show();
-}
+static void seedkeeper_cb(void) { ui_nav_push(&seedkeeper_hub_ops, NULL); }
 
 // ── Category menu callbacks ──
 

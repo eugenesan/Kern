@@ -5,6 +5,7 @@
 #include "../../core/storage.h"
 #include "../../ui/assets/icons.h"
 #include "../../ui/menu.h"
+#include "../../ui/nav.h"
 #include "../../ui/theme_widgets.h"
 #include "../../utils/session_cleanup.h"
 #include "../home/home.h"
@@ -117,16 +118,35 @@ static void success_from_manual_input_cb(void) {
   home_page_show();
 }
 
-static void return_from_seedkeeper_cb(void) {
-  load_seedkeeper_page_destroy();
-  load_menu_page_show();
+/* The SeedKeeper load flow is a nav child: its return callback is
+ * ui_nav_pop (passed by the nav stack), and success unwinds to the root
+ * before home is created, like the other login flows. */
+/* Success from the card flow: unwind the nav stack (the load page is
+ * already destroyed by the flow's success callback), then replace the
+ * login screen with home. */
+static void success_from_seedkeeper_cb(void) {
+  key_confirmation_page_destroy();
+  ui_nav_pop_to_root();
+  load_menu_page_destroy();
+  home_page_create(lv_screen_active());
+  home_page_show();
 }
 
+static void load_seedkeeper_nav_create(lv_obj_t *parent,
+                                       void (*return_cb)(void), void *arg) {
+  (void)arg;
+  load_seedkeeper_page_create(parent, return_cb,
+                              success_from_seedkeeper_cb);
+}
+static const ui_page_ops_t load_seedkeeper_ops = {
+    .create = load_seedkeeper_nav_create,
+    .show = load_seedkeeper_page_show,
+    .hide = load_seedkeeper_page_hide,
+    .destroy = load_seedkeeper_page_destroy,
+};
+
 static void from_seedkeeper_cb(void) {
-  load_menu_page_hide();
-  load_seedkeeper_page_create(lv_screen_active(), return_from_seedkeeper_cb,
-                              success_from_key_confirmation_cb);
-  load_seedkeeper_page_show();
+  ui_nav_push(&load_seedkeeper_ops, NULL);
 }
 
 static void from_qr_code_cb(void) {

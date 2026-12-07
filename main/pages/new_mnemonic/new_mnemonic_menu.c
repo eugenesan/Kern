@@ -4,6 +4,7 @@
 #include "../../ui/assets/icons.h"
 #include "../../ui/dialog.h"
 #include "../../ui/menu.h"
+#include "../../ui/nav.h"
 #include "../../ui/theme_widgets.h"
 #include "../../utils/secure_mem.h"
 #include "../../utils/session_cleanup.h"
@@ -123,23 +124,31 @@ static void from_camera_cb(void) { warn_and_launch(launch_camera); }
 
 /* --- From SeedKeeper --- */
 
-static void return_from_seedkeeper_cb(void) {
-  seedkeeper_new_seed_page_destroy();
-  new_mnemonic_menu_page_show();
-}
-
+/* Success unwinds the nav stack to the root (like the BIP85 flow), then
+ * home replaces the login screen. */
 static void success_from_seedkeeper_cb(void) {
-  seedkeeper_new_seed_page_destroy();
+  ui_nav_pop_to_root();
   new_mnemonic_menu_page_destroy();
   home_page_create(lv_screen_active());
   home_page_show();
 }
 
-static void from_seedkeeper_cb(void) {
-  new_mnemonic_menu_page_hide();
-  seedkeeper_new_seed_page_create(lv_screen_active(), return_from_seedkeeper_cb,
+static void seedkeeper_new_seed_nav_create(lv_obj_t *parent,
+                                           void (*return_cb)(void),
+                                           void *arg) {
+  (void)arg;
+  seedkeeper_new_seed_page_create(parent, return_cb,
                                   success_from_seedkeeper_cb);
-  seedkeeper_new_seed_page_show();
+}
+static const ui_page_ops_t seedkeeper_new_seed_ops = {
+    .create = seedkeeper_new_seed_nav_create,
+    .show = seedkeeper_new_seed_page_show,
+    .hide = seedkeeper_new_seed_page_hide,
+    .destroy = seedkeeper_new_seed_page_destroy,
+};
+
+static void from_seedkeeper_cb(void) {
+  ui_nav_push(&seedkeeper_new_seed_ops, NULL);
 }
 
 static void back_cb(void) {
