@@ -249,10 +249,15 @@ static void done_generate(void *ctx) {
 /* --- lifecycle ---------------------------------------------------------- */
 
 static void card_return_cb(void) {
+  /* Save first: the destroy below clears return_callback, and reading it
+   * afterwards (as this used to) silently dropped the return, leaving
+   * the parent menu hidden under a bare back button. */
+  void (*callback)(void) = return_callback;
+
   seedkeeper_page_log("kern-nexus newseed: card page returned\n");
   seedkeeper_new_seed_page_destroy();
-  if (return_callback)
-    return_callback();
+  if (callback)
+    callback();
 }
 
 static void card_opened(void) {
