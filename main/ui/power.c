@@ -7,6 +7,7 @@
 
 #include <bsp/pmic.h>
 #include <device_verify.h>
+#include <esp_log.h>
 #include <esp_system.h>
 #include <lvgl.h>
 #include <stdio.h>
@@ -25,6 +26,7 @@
 
 #define TASK_STACK_SIZE 16384
 #define POLL_MS 100
+#define MEASURE_TIMEOUT_MS 20000
 
 static bool s_unload_key = false;
 static lv_obj_t *s_msg_label = NULL;
@@ -50,9 +52,11 @@ static void measure_work(void) {
   memset(s_recovery_sha, 0, sizeof(s_recovery_sha));
   memset(s_kern_files_sha, 0, sizeof(s_kern_files_sha));
   s_kern_file_count = 0;
+  ESP_LOGI("POWER", "light fingerprint start");
   if (device_verify_light_fingerprint)
     s_measure_rc = device_verify_light_fingerprint(
         s_recovery_sha, s_kern_files_sha, &s_kern_file_count);
+  ESP_LOGI("POWER", "light fingerprint rc=%d", s_measure_rc);
 }
 
 static void format_fingerprint(void) {
@@ -91,11 +95,35 @@ static void fingerprint_stop(void) {
   s_msg_label = NULL;
 }
 
+static uint32_t s_poll_elapsed_ms = 0;
+
 static void poll_cb(lv_timer_t *timer) {
   (void)timer;
-  if (!s_done)
+  if (!s_done) {
+    s_poll_elapsed_ms += POLL_MS;
+    if (s_poll_elapsed_ms >= MEASURE_TIMEOUT_MS) {
+      /* Worker stuck (e.g. blocking read): give up on the
+       * fingerprint.  The dialog stays usable; Yes still powers
+       * off (session_lock_now joins whatever remains). */
+      if (s_poll) {
+        lv_timer_del(s_poll);
+        s_poll = NULL;
+      }
+      s_measure_rc = -2;
+      format_fingerprint();
+    }
     return;
-  fingerprint_stop();
+  }
+  /* Stop the timer and join the worker, but keep the label handle:
+   * format_fingerprint() writes through it. */
+  if (s_poll) {
+    lv_timer_del(s_poll);
+    s_poll = NULL;
+  }
+  if (s_running) {
+    worker_task_wait();
+    s_running = false;
+  }
   format_fingerprint();
 }
 
@@ -151,6 +179,7 @@ void ui_power_off_show_confirm(void *user_data) {
   s_measure_rc = -1;
   s_done = false;
   s_running = false;
+  s_poll_elapsed_ms = 0;
   msg = bsp_pmic_can_power_off() ? "Power off?\n\n(measuring state...)"
                                  : "Unload key and reboot?\n\n"
                                    "(measuring state...)";
@@ -158,12 +187,16 @@ void ui_power_off_show_confirm(void *user_data) {
    * in place once the light fingerprint lands. */
   dialog_show_confirm_ex(msg, power_confirmed_cb, NULL,
                          DIALOG_STYLE_OVERLAY, &s_msg_label);
+  ESP_LOGI("POWER", "power dialog up label=%p hook=%p", (void *)s_msg_label,
+           (void *)device_verify_light_fingerprint);
   if (device_verify_light_fingerprint &&
       worker_task_start_io("power_verify", TASK_STACK_SIZE, measure_work,
                            &s_done)) {
     s_running = true;
     s_poll = lv_timer_create(poll_cb, POLL_MS, NULL);
+    ESP_LOGI("POWER", "worker started");
   } else {
+    ESP_LOGW("POWER", "worker not started; showing unavailable");
     format_fingerprint();
   }
 }
