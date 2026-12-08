@@ -35,6 +35,7 @@ extern int kern_sealed_unlock_pin(const char *pin, size_t len)
 extern int kern_sealed_image_identity32(uint8_t out32[32])
     __attribute__((weak));
 extern int kern_sealed_salt32(uint8_t out32[32]) __attribute__((weak));
+extern int kern_sealed_split_pos(void) __attribute__((weak));
 
 static const char *HMAC_SALT_TAG = "C-Krux-PIN-salt-v1";
 static const char *FALLBACK_SALT_TAG = "C-Krux-fallback-salt-v1";
@@ -407,6 +408,12 @@ esp_err_t pin_remove(void) {
 // ---------------------------------------------------------------------------
 
 uint8_t pin_get_split_position(void) {
+  if (kern_sealed_store_active && kern_sealed_store_active() &&
+      kern_sealed_split_pos) {
+    int pos = kern_sealed_split_pos();
+    if (pos >= 1)
+      return (uint8_t)pos;
+  }
   if (!initialized)
     return 1;
   uint8_t pos = 1;
@@ -443,6 +450,11 @@ uint8_t pin_get_max_failures(void) {
 }
 
 bool pin_has_anti_phishing(void) {
+  /* Sealed store: words derive from bootstrap material available
+   * pre-unlock (device secret copy + header salt/identity), even
+   * though the NVS efuse flag itself is inside the bundle. */
+  if (kern_sealed_store_active && kern_sealed_store_active())
+    return true;
   if (!initialized)
     return false;
   uint8_t val = 0;

@@ -64,8 +64,13 @@ static void pin_ready_cb(lv_event_t *e);
  * /data/kern/seedkeeper_pairfp (pairing secret, SHA256 of the card-
  * resident secret).  Enrolled TOFU-style on first PIN-verified login;
  * mismatches refuse the session. */
-#define AUTHFP_PATH "/data/kern/seedkeeper_authfp"
-#define PAIRFP_PATH "/data/kern/seedkeeper_pairfp"
+#define AUTHFP_PATH "/data/kern/nvs/seedkeeper_authfp"
+#define PAIRFP_PATH "/data/kern/nvs/seedkeeper_pairfp"
+#define AUTHFP_LEGACY "/data/kern/seedkeeper_authfp"
+#define PAIRFP_LEGACY "/data/kern/seedkeeper_pairfp"
+
+static int load_fp_any(const char *path, const char *legacy,
+                       uint8_t fp[32]);
 
 static int load_fp_file(const char *path, uint8_t fp[32]) {
   FILE *f = fopen(path, "rb");
@@ -75,6 +80,13 @@ static int load_fp_file(const char *path, uint8_t fp[32]) {
   n = fread(fp, 1, 32, f);
   fclose(f);
   return n == 32 ? 0 : -1;
+}
+
+static int load_fp_any(const char *path, const char *legacy,
+                       uint8_t fp[32]) {
+  if (load_fp_file(path, fp) == 0)
+    return 0;
+  return load_fp_file(legacy, fp);
 }
 
 static void save_fp_file(const char *path, const uint8_t fp[32]) {
@@ -155,7 +167,7 @@ static int card_login(seedkeeper_card_t *c, char *err, size_t err_cap) {
   }
   {
     uint8_t expected[32];
-    if (load_fp_file(AUTHFP_PATH, expected) == 0)
+    if (load_fp_any(AUTHFP_PATH, AUTHFP_LEGACY, expected) == 0)
       seedkeeper_set_expected_authentikey_fp(&c->sk, expected);
   }
   if (seedkeeper_verify_pin(&c->sk, c->pin) != 0) {
@@ -175,7 +187,7 @@ static int card_login(seedkeeper_card_t *c, char *err, size_t err_cap) {
       hex[16] = '\0';
       seedkeeper_page_log("kern-nexus seedkeeper: card authentikey fp %s\n",
                           hex);
-      if (load_fp_file(AUTHFP_PATH, stored) != 0)
+      if (load_fp_any(AUTHFP_PATH, AUTHFP_LEGACY, stored) != 0)
         save_fp_file(AUTHFP_PATH, fp); /* first use: pair this card */
     }
   }
@@ -192,7 +204,7 @@ static int card_login(seedkeeper_card_t *c, char *err, size_t err_cap) {
       secure_memzero(secret, sizeof(secret));
       return -1;
     }
-    if (load_fp_file(PAIRFP_PATH, stored) == 0) {
+    if (load_fp_any(PAIRFP_PATH, PAIRFP_LEGACY, stored) == 0) {
       if (memcmp(fp, stored, sizeof(fp)) != 0) {
         snprintf(err, err_cap, "Card pairing mismatch");
         secure_memzero(secret, sizeof(secret));
