@@ -103,14 +103,14 @@ static void fingerprint_block(const uint8_t sha[32], int present) {
   static const char HEX[] = "0123456789abcdef";
   char buf[160];
 
-  heading("Device Fingerprint:", primary_color());
+  heading("Device Fingerprint;", primary_color());
   if (present && device_verify_words)
     device_verify_words(sha, w1, w2, short_id);
   snprintf(buf, sizeof(buf), "%s %s", w1, w2);
   {
     lv_obj_t *label = text(buf, false);
     lv_obj_set_style_text_font(label, theme_font_medium(), 0);
-    lv_obj_set_style_text_color(label, primary_color(), 0);
+    lv_obj_set_style_text_color(label, good_color(), 0);
   }
   text(short_id, true);
   if (!present) {
@@ -137,7 +137,7 @@ static void render(void) {
    * values below. */
   {
     lv_obj_t *label = text("Compare the Device Fingerprint with "
-                           "your note / the published release value. "
+                           "your note or the published release value. "
                            "Mismatch: do not enter a PIN.",
                            false);
     lv_obj_set_style_text_font(label, theme_font_medium(), 0);
@@ -185,7 +185,12 @@ static void render(void) {
     hash_row("Manifest kernel", result.manifest_kernel_sha, 1);
     hash_row("Manifest kern", result.manifest_kern_sha, 1);
   } else {
-    text("No /kern_manifest in ramdisk (recovery/TWRP image).", true);
+    /* Recovery (TWRP) ramdisks carry no /kern_manifest: the words
+     * above still cover the flashed partitions, only the
+     * running-source match and manifest rows are unavailable. */
+    text("No kern manifest in this ramdisk (running from recovery; "
+         "partition hashes above are unaffected).",
+         true);
   }
 }
 
