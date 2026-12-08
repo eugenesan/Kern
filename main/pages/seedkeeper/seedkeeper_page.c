@@ -6,6 +6,8 @@
 
 #include "seedkeeper_page.h"
 
+#include "../../core/crypto_utils.h"
+#include "../../core/settings.h"
 #include "../../ui/dialog.h"
 #include "../../ui/input_helpers.h"
 #include "../../ui/menu.h"
@@ -13,6 +15,7 @@
 #include "../../utils/secure_mem.h"
 #include "../../utils/session_cleanup.h"
 #include "../../utils/worker_task.h"
+#include <wally_bip39.h>
 #include <esp_log.h>
 #include <fcntl.h>
 #include <stdarg.h>
@@ -53,7 +56,11 @@ static char last_progress[64];
 static void retry_last_step(void);
 static int step_open(seedkeeper_card_t *c, void *ctx, char *err,
                      size_t err_cap);
+static int step_identify(seedkeeper_card_t *c, void *ctx, char *err,
+                         size_t err_cap);
 static void done_open(void *ctx);
+static void done_identify(void *ctx);
+static void identify_ack_cb(void *user_data);
 static void show_pin_input(void);
 static void pin_ready_cb(lv_event_t *e);
 
@@ -97,15 +104,52 @@ static int nfc_reactivate(void *ctx) {
   return kern_nfc_bring_up((kern_nfc_t *)ctx);
 }
 
-/* Selects the applet, reads its status and verifies the PIN.  The NFC
- * bring-up is done by the caller. */
-static int card_login(seedkeeper_card_t *c, char *err, size_t err_cap) {
+/* Runtime seen-set of card authentikey fingerprints.  Cards are
+ * trusted, so this never blocks a login; it only drives the
+ * words/NEW display.  Volatile on purpose: the set dies with the
+ * runtime, so after a reboot every card is NEW again. */
+#define SEEN_CARDS_MAX 8
+static uint8_t seen_card_fps[SEEN_CARDS_MAX][32];
+static size_t seen_card_count = 0;
+
+static int card_seen_before(const uint8_t fp[32]) {
+  for (size_t i = 0; i < seen_card_count; i++)
+    if (memcmp(seen_card_fps[i], fp, 32) == 0)
+      return 1;
+  return 0;
+}
+
+static void card_remember(const uint8_t fp[32]) {
+  if (card_seen_before(fp))
+    return;
+  if (seen_card_count < SEEN_CARDS_MAX) {
+    memcpy(seen_card_fps[seen_card_count++], fp, 32);
+  } else {
+    /* Full: forget the oldest entry (ring). */
+    memmove(seen_card_fps[0], seen_card_fps[1],
+            (SEEN_CARDS_MAX - 1) * 32);
+    memcpy(seen_card_fps[SEEN_CARDS_MAX - 1], fp, 32);
+  }
+}
+
+/* Brings the applet up, reads status, refuses plaintext cards,
+ * establishes the secure channel and records the authentikey
+ * fingerprint.  No PIN is involved.  Runs on the worker task. */
+static int card_identify(seedkeeper_card_t *c, char *err, size_t err_cap) {
   kern_seedkeeper_card_status_t status;
+  uint8_t fp[32];
+
+  c->card_identified = 0;
+  c->card_is_new = 0;
+  memset(c->card_fp, 0, sizeof(c->card_fp));
 
   if (seedkeeper_refresh(&c->sk) != 0) {
     seedkeeper_page_describe_status(c->sk.last_sw, err, err_cap);
     return -1;
   }
+  /* Plaintext communication is never allowed for PIN/secret work:
+   * the latch is always on, whatever a previous card set. */
+  seedkeeper_require_secure_channel(&c->sk, 1);
   if (seedkeeper_card_status(&c->sk, &status) != 0) {
     seedkeeper_page_describe_status(c->sk.last_sw, err, err_cap);
     return -1;
@@ -117,12 +161,99 @@ static int card_login(seedkeeper_card_t *c, char *err, size_t err_cap) {
     snprintf(err, err_cap, "Card is not set up");
     return -1;
   }
-  if (seedkeeper_verify_pin(&c->sk, c->pin) != 0) {
+  if (!status.needs_secure_channel) {
+    snprintf(err, err_cap, "Secure-channel card required");
+    return -1;
+  }
+  if (seedkeeper_sc_identify(&c->sk) != 0) {
     seedkeeper_page_describe_status(c->sk.last_sw, err, err_cap);
+    return -1;
+  }
+  if (seedkeeper_authentikey_fingerprint(&c->sk, fp) != 0) {
+    snprintf(err, err_cap, "Could not read card identity");
+    return -1;
+  }
+  c->card_is_new = !card_seen_before(fp);
+  card_remember(fp);
+  memcpy(c->card_fp, fp, sizeof(c->card_fp));
+  c->card_identified = 1;
+  {
+    char hex[17];
+    static const char hexd[] = "0123456789abcdef";
+    for (int i = 0; i < 8; i++) {
+      hex[2 * i] = hexd[fp[i] >> 4];
+      hex[2 * i + 1] = hexd[fp[i] & 0xF];
+    }
+    hex[16] = '\0';
+    seedkeeper_page_log("kern-nexus seedkeeper: card identified fp %s%s\n",
+                        hex, c->card_is_new ? " (new)" : "");
+  }
+  return 0;
+}
+
+/* Verifies the PIN on the identified session.  When the card was
+ * identified, the library pins the identified fingerprint: secure
+ * channel init must reproduce it before VERIFY_PIN is sent, so a
+ * card swapped between identification and PIN entry is refused
+ * without the PIN ever reaching it. */
+static int card_login(seedkeeper_card_t *c, char *err, size_t err_cap) {
+  if (c->card_identified)
+    seedkeeper_set_expected_authentikey_fp(&c->sk, c->card_fp);
+  else
+    seedkeeper_set_expected_authentikey_fp(&c->sk, NULL);
+
+  if (seedkeeper_verify_pin(&c->sk, c->pin) != 0) {
+    if (c->sk.last_sw == 0 && c->card_identified)
+      snprintf(err, err_cap, "Card changed; tap it again");
+    else
+      seedkeeper_page_describe_status(c->sk.last_sw, err, err_cap);
     return -1;
   }
   c->logged_in = 1;
   return 0;
+}
+
+/* Full open for callers that have no identification step: identify,
+ * then verify the PIN just entered. */
+static int card_open_full(seedkeeper_card_t *c, char *err, size_t err_cap) {
+  if (card_identify(c, err, err_cap) != 0)
+    return -1;
+  return card_login(c, err, err_cap);
+}
+
+int seedkeeper_card_identify(seedkeeper_card_t *c, char *err,
+                             size_t err_cap) {
+  if (!c) {
+    snprintf(err, err_cap, "Bad argument");
+    return -1;
+  }
+  c->logged_in = 0;
+
+  if (c->nfc.fd < 0 && kern_nfc_open(&c->nfc) != 0) {
+    snprintf(err, err_cap, "NFC device unavailable");
+    return -1;
+  }
+  if (kern_nfc_bring_up(&c->nfc) != 0) {
+    seedkeeper_page_log("kern-nexus seedkeeper: no tag\n");
+    snprintf(err, err_cap, "No card found");
+    return -1;
+  }
+  seedkeeper_page_log("kern-nexus seedkeeper: tag active\n");
+  seedkeeper_init(&c->sk,
+                   (kern_seedkeeper_transport_t){.transmit = nfc_transmit,
+                                                 .reactivate = nfc_reactivate},
+                   &c->nfc);
+  return card_identify(c, err, err_cap);
+}
+
+int seedkeeper_card_login(seedkeeper_card_t *c, char *err, size_t err_cap) {
+  if (!c) {
+    snprintf(err, err_cap, "Bad argument");
+    return -1;
+  }
+  if (!c->card_identified)
+    return card_open_full(c, err, err_cap);
+  return card_login(c, err, err_cap);
 }
 
 int seedkeeper_card_open(seedkeeper_card_t *c, const char *pin, char *err,
@@ -161,7 +292,7 @@ int seedkeeper_card_open(seedkeeper_card_t *c, const char *pin, char *err,
                    (kern_seedkeeper_transport_t){.transmit = nfc_transmit,
                                                  .reactivate = nfc_reactivate},
                    &c->nfc);
-  return card_login(c, err, err_cap);
+  return card_open_full(c, err, err_cap);
 }
 
 int seedkeeper_card_relogin(seedkeeper_card_t *c, char *err, size_t err_cap) {
@@ -182,7 +313,9 @@ int seedkeeper_card_relogin(seedkeeper_card_t *c, char *err, size_t err_cap) {
                    (kern_seedkeeper_transport_t){.transmit = nfc_transmit,
                                                  .reactivate = nfc_reactivate},
                    &c->nfc);
-  return card_login(c, err, err_cap);
+  /* The link dropped, so the secure channel is gone: re-identify
+   * (the fingerprint must still match) before the PIN goes out. */
+  return card_open_full(c, err, err_cap);
 }
 
 int seedkeeper_card_run(seedkeeper_card_t *c, seedkeeper_op_fn op, void *ctx,
@@ -429,11 +562,78 @@ static void show_pin_input(void) {
 
 /* Ask for the PIN again: shows the PIN field and makes the next entry
  * run the full card-open step.  Flows call this after a PIN error or when
- * the user comes back from a later screen. */
+ * the user comes back from a later screen.  The identified card is
+ * kept; the login re-checks its fingerprint on the secure channel
+ * before the PIN is sent. */
 void seedkeeper_page_show_pin(void) {
   defer_card_open = false;
   seedkeeper_page_hide_error();
   show_pin_input();
+}
+
+void seedkeeper_page_forget_card(void) {
+  card.card_identified = 0;
+  card.card_is_new = 0;
+  memset(card.card_fp, 0, sizeof(card.card_fp));
+}
+
+/* Two BIP39 words from the card fingerprint: 22 bits of SHA-256(fp)
+ * as two 11-bit indices, like the PIN anti-phishing words.  The
+ * words identify the card to the user (checked before the PIN is
+ * typed); they are not a secret and prove nothing on their own. */
+static void card_words(const uint8_t fp[32], char w1[32], size_t w1_cap,
+                       char w2[32], size_t w2_cap) {
+  uint8_t digest[32];
+  struct words *wordlist = NULL;
+  const char *a = NULL, *b = NULL;
+  uint32_t val;
+
+  w1[0] = '\0';
+  w2[0] = '\0';
+  if (crypto_sha256(fp, 32, digest) != CRYPTO_OK)
+    return;
+  if (bip39_get_wordlist(NULL, &wordlist) != WALLY_OK || !wordlist) {
+    secure_memzero(digest, sizeof(digest));
+    return;
+  }
+  val = ((uint32_t)digest[0] << 16) | ((uint32_t)digest[1] << 8) | digest[2];
+  a = bip39_get_word_by_index(wordlist, (val >> 11) & 0x7FF);
+  b = bip39_get_word_by_index(wordlist, val & 0x7FF);
+  secure_memzero(digest, sizeof(digest));
+  if (a)
+    snprintf(w1, w1_cap, "%s", a);
+  if (b)
+    snprintf(w2, w2_cap, "%s", b);
+}
+
+/* --- identification dialog --------------------------------------------- */
+
+static void (*identify_confirmed_cb)(void) = NULL;
+
+static void identify_ack_cb(void *user_data) {
+  (void)user_data;
+  void (*cb)(void) = identify_confirmed_cb;
+  identify_confirmed_cb = NULL;
+  if (!card.card_identified) {
+    return;
+  }
+  if (cb) {
+    cb();
+    return;
+  }
+  defer_card_open = false;
+  show_pin_input();
+}
+
+void seedkeeper_page_identify_then(void (*confirmed_cb)(void)) {
+  identify_confirmed_cb = confirmed_cb;
+  if (card.card_identified) {
+    /* Already identified this page-life: re-show the words. */
+    done_identify(NULL);
+    return;
+  }
+  seedkeeper_page_run("Tap the card to identify it...", step_identify, true,
+                      done_identify, NULL);
 }
 
 static void pin_ready_cb(lv_event_t *e) {
@@ -451,15 +651,16 @@ static void pin_ready_cb(lv_event_t *e) {
 
   if (defer_card_open) {
     /* Keep the PIN for the login that the flow will run when it is ready
-     * to write; the card is not touched here. */
+     * to write; the card is not touched here.  Identification happens
+     * right before the write (see step_write / seedkeeper_card_run):
+     * the flow confirms the card words, then the PIN goes out. */
     memset(card.pin, 0, sizeof(card.pin));
     memcpy(card.pin, pin_text, len + 1);
     done_open(NULL);
     return;
   }
 
-  seedkeeper_page_run("Tap the card... (back arrow cancels)", step_open, false,
-                       done_open, NULL);
+  seedkeeper_page_run("Logging in...", step_open, false, done_open, NULL);
 }
 
 /* Runs on the worker task. */
@@ -467,6 +668,48 @@ static int step_open(seedkeeper_card_t *c, void *ctx, char *err,
                      size_t err_cap) {
   (void)ctx;
   return seedkeeper_card_open(c, pin_text, err, err_cap);
+}
+
+/* Runs on the worker task: identify the card, no PIN involved. */
+static int step_identify(seedkeeper_card_t *c, void *ctx, char *err,
+                         size_t err_cap) {
+  (void)ctx;
+  return seedkeeper_card_identify(c, err, err_cap);
+}
+
+/* Runs on the UI thread once identification succeeded: show the
+ * card words and ask for confirmation before any PIN field.  A
+ * card already seen this runtime skips the dialog entirely --
+ * the user confirmed it once; re-identification still bounds the
+ * login to that exact card via the fingerprint pin. */
+static void done_identify(void *ctx) {
+  (void)ctx;
+  char w1[32], w2[32], hex[17], text[256];
+  static const char hexd[] = "0123456789abcdef";
+
+  if (!card.card_identified) {
+    seedkeeper_page_error("Card identification failed", NULL);
+    return;
+  }
+  if (!card.card_is_new) {
+    seedkeeper_page_log("kern-nexus seedkeeper: known card, skipping words\n");
+    identify_ack_cb(NULL);
+    return;
+  }
+  card_words(card.card_fp, w1, sizeof(w1), w2, sizeof(w2));
+  for (int i = 0; i < 8; i++) {
+    hex[2 * i] = hexd[card.card_fp[i] >> 4];
+    hex[2 * i + 1] = hexd[card.card_fp[i] & 0xF];
+  }
+  hex[16] = '\0';
+  snprintf(text, sizeof(text),
+           "%s\n\n%s  %s\nCard %s\n\n"
+           "Check the words match the card in your hand before "
+           "entering its PIN.",
+           card.card_is_new ? "NEW CARD" : "Card", w1, w2, hex);
+  dialog_show_acknowledge("SeedKeeper", text, "Use this card",
+                          identify_ack_cb, NULL,
+                          DIALOG_STYLE_FULLSCREEN);
 }
 
 /* Runs on the UI thread. */
@@ -496,11 +739,11 @@ static void back_cb(lv_event_t *e) {
   finish_return();
 }
 
-void seedkeeper_page_create(lv_obj_t *parent, const char *title,
-                            void (*return_cb)(void), void (*opened_cb)(void)) {
+static void page_create_inner(bool deferred, const char *title,
+                              void (*return_cb)(void),
+                              void (*opened_cb)(void)) {
   session_cleanup_register(seedkeeper_page_destroy);
-  (void)parent;
-  defer_card_open = false;
+  defer_card_open = deferred;
   cleanup_callback = NULL;
   return_callback = return_cb;
   opened_callback = opened_cb;
@@ -522,16 +765,29 @@ void seedkeeper_page_create(lv_obj_t *parent, const char *title,
   theme_create_page_title(sk_screen, title ? title : "SeedKeeper");
   ui_create_back_button(sk_screen, back_cb);
 
-  /* Ask for the PIN before touching the card: no SELECT, status or
-   * PIN-less command is sent until the user has entered it. */
-  show_pin_input();
+  if (deferred) {
+    /* Deferred flows (backup): collect the PIN first, identify the
+     * card right before the write. */
+    show_pin_input();
+  } else {
+    /* Identify first: tap the card, check the words, then the PIN
+     * field appears.  No PIN is typed before the card is known. */
+    seedkeeper_page_run("Tap the card to identify it...", step_identify,
+                        true, done_identify, NULL);
+  }
+}
+
+void seedkeeper_page_create(lv_obj_t *parent, const char *title,
+                            void (*return_cb)(void), void (*opened_cb)(void)) {
+  (void)parent;
+  page_create_inner(false, title, return_cb, opened_cb);
 }
 
 void seedkeeper_page_create_deferred(lv_obj_t *parent, const char *title,
                                      void (*return_cb)(void),
                                      void (*opened_cb)(void)) {
-  seedkeeper_page_create(parent, title, return_cb, opened_cb);
-  defer_card_open = true;
+  (void)parent;
+  page_create_inner(true, title, return_cb, opened_cb);
 }
 
 void seedkeeper_page_set_cleanup(void (*cleanup)(void)) {
