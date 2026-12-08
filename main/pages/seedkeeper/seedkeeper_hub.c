@@ -26,6 +26,7 @@ typedef enum {
   OP_DELETE,
   OP_INFO,
   OP_SPACE,
+  OP_PAIR,
 } op_kind_t;
 
 static ui_menu_t *hub_menu = NULL;
@@ -57,6 +58,9 @@ static void show_rows(const char *title, void (*back)(void));
 static void destroy_rows(void);
 static void done_list(void *ctx);
 static void done_delete(void *ctx);
+static int step_pair(seedkeeper_card_t *c, void *ctx, char *err,
+                     size_t err_cap);
+static void done_pair(void *ctx);
 
 /* --- helpers ------------------------------------------------------------ */
 
@@ -402,6 +406,9 @@ static void start_op(op_kind_t op) {
   case OP_SPACE:
     title = "Free Space";
     break;
+  case OP_PAIR:
+    title = "Pair Card";
+    break;
   }
 
   if (hub_menu)
@@ -435,8 +442,70 @@ static void op_opened(void) {
     step = step_info;
     done = done_space;
     break;
+  case OP_PAIR:
+    step = step_pair;
+    done = done_pair;
+    break;
   }
   seedkeeper_page_run("Reading the card...", step, true, done, NULL);
+}
+
+
+/* Pair Card: login ran in enroll mode (fingerprints stashed on the
+ * card struct); confirm before appending the record. */
+static int step_pair(seedkeeper_card_t *c, void *ctx, char *err,
+                     size_t err_cap) {
+  (void)c;
+  (void)ctx;
+  (void)err;
+  (void)err_cap;
+  return 0;
+}
+
+static void pair_confirm_cb(bool confirmed, void *user_data) {
+  (void)user_data;
+  memset(rows_text, 0, sizeof(rows_text));
+  if (confirmed &&
+      seedkeeper_pair_append_pending(seedkeeper_page_card()) == 0)
+    snprintf(rows_text[0], sizeof(rows_text[0]), "Card paired");
+  else
+    snprintf(rows_text[0], sizeof(rows_text[0]), "Pairing cancelled");
+  show_rows("SeedKeeper", rows_back_to_hub);
+}
+
+static void done_pair(void *ctx) {
+  (void)ctx;
+  seedkeeper_card_t *c = seedkeeper_page_card();
+  char ahex[17] = "none";
+  char phex[17];
+  char text[256];
+  static const char hexd[] = "0123456789abcdef";
+  if (c->pending_auth_ready) {
+    for (int i = 0; i < 8; i++) {
+      ahex[2 * i] = hexd[c->pending_authfp[i] >> 4];
+      ahex[2 * i + 1] = hexd[c->pending_authfp[i] & 0xF];
+    }
+    ahex[16] = '\0';
+  }
+  for (int i = 0; i < 8; i++) {
+    phex[2 * i] = hexd[c->pending_pairfp[i] >> 4];
+    phex[2 * i + 1] = hexd[c->pending_pairfp[i] & 0xF];
+  }
+  phex[16] = '\0';
+  snprintf(text, sizeof(text),
+           "Pair this card?\n\n"
+           "Authentikey %s\n"
+           "Card secret  %s\n\n"
+           "Only confirm if you are holding the card you intend to "
+           "pair: enrolled cards may then sign in and use their "
+           "secrets on this device.",
+           ahex, phex);
+  dialog_show_confirm(text, pair_confirm_cb, NULL, DIALOG_STYLE_FULLSCREEN);
+}
+
+static void menu_pair_cb(void) {
+  seedkeeper_page_card()->pairing_enroll = 1;
+  start_op(OP_PAIR);
 }
 
 static void menu_list_cb(void) { start_op(OP_LIST); }
@@ -485,6 +554,7 @@ void seedkeeper_hub_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
   ui_menu_add_entry(hub_menu, "Delete Secret", menu_delete_cb);
   ui_menu_add_entry(hub_menu, "Card Info", menu_info_cb);
   ui_menu_add_entry(hub_menu, "Free Space", menu_space_cb);
+  ui_menu_add_entry(hub_menu, "Pair Card", menu_pair_cb);
   ui_menu_show(hub_menu);
 }
 

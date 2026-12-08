@@ -7,6 +7,7 @@
 #include "seedkeeper_page.h"
 
 #include "../../core/settings.h"
+#include "sim_nvs.h"
 #include "../../ui/dialog.h"
 #include "../../ui/input_helpers.h"
 #include "../../ui/menu.h"
@@ -138,11 +139,159 @@ static int nfc_reactivate(void *ctx) {
   return kern_nfc_bring_up((kern_nfc_t *)ctx);
 }
 
+
+/* Paired-card records: one line per enrolled card in
+ * <sim_nvs_dir>/seedkeeper_cards: "<authfp_hex|-> <pairfp_hex|->".
+ * Multiple cards may be paired (different wallets/secrets).  Legacy
+ * single-card binary files migrate into the first record on load. */
+typedef struct {
+  uint8_t authfp[32];
+  int has_auth;
+  uint8_t pairfp[32];
+  int has_pair;
+} pair_record_t;
+
+#define PAIR_MAX_RECORDS 8
+#define CARDS_FILENAME "seedkeeper_cards"
+
+static void fp_to_hex(const uint8_t fp[32], char out[65]) {
+  static const char hexd[] = "0123456789abcdef";
+  for (int i = 0; i < 32; i++) {
+    out[2 * i] = hexd[fp[i] >> 4];
+    out[2 * i + 1] = hexd[fp[i] & 0xF];
+  }
+  out[64] = '\0';
+}
+
+static int hex_to_fp(const char *tok, uint8_t fp[32]) {
+  if (strlen(tok) != 64)
+    return -1;
+  for (int i = 0; i < 32; i++) {
+    int v1 = (tok[2 * i] >= '0' && tok[2 * i] <= '9') ? tok[2 * i] - '0' :
+             (tok[2 * i] >= 'a' && tok[2 * i] <= 'f') ? tok[2 * i] - 'a' + 10 :
+             (tok[2 * i] >= 'A' && tok[2 * i] <= 'F') ? tok[2 * i] - 'A' + 10 : -1;
+    int v2 = (tok[2 * i + 1] >= '0' && tok[2 * i + 1] <= '9') ? tok[2 * i + 1] - '0' :
+             (tok[2 * i + 1] >= 'a' && tok[2 * i + 1] <= 'f') ? tok[2 * i + 1] - 'a' + 10 :
+             (tok[2 * i + 1] >= 'A' && tok[2 * i + 1] <= 'F') ? tok[2 * i + 1] - 'A' + 10 : -1;
+    if (v1 < 0 || v2 < 0)
+      return -1;
+    fp[i] = (uint8_t)((v1 << 4) | v2);
+  }
+  return 0;
+}
+
+static void cards_path(char *buf, size_t n) {
+  snprintf(buf, n, "%s/%s", sim_nvs_get_data_dir(), CARDS_FILENAME);
+}
+
+static int save_records(const pair_record_t *recs, size_t count) {
+  char path[300];
+  char ahex[65], phex[65];
+  FILE *f;
+  cards_path(path, sizeof(path));
+  f = fopen(path, "w");
+  if (!f)
+    return -1;
+  for (size_t i = 0; i < count; i++) {
+    if (recs[i].has_auth)
+      fp_to_hex(recs[i].authfp, ahex);
+    else
+      snprintf(ahex, sizeof(ahex), "-");
+    if (recs[i].has_pair)
+      fp_to_hex(recs[i].pairfp, phex);
+    else
+      snprintf(phex, sizeof(phex), "-");
+    fprintf(f, "%s %s\n", ahex, phex);
+  }
+  fclose(f);
+  chmod(path, 0600);
+  return 0;
+}
+
+static int load_records(pair_record_t *recs, size_t *count) {
+  char path[300];
+  char line[192];
+  FILE *f;
+  *count = 0;
+  cards_path(path, sizeof(path));
+  f = fopen(path, "r");
+  if (f) {
+    while (fgets(line, sizeof(line), f) && *count < PAIR_MAX_RECORDS) {
+      char atok[80], ptok[80];
+      pair_record_t *r;
+      if (sscanf(line, "%79s %79s", atok, ptok) != 2)
+        continue;
+      r = &recs[*count];
+      memset(r, 0, sizeof(*r));
+      if (strcmp(atok, "-") != 0 && hex_to_fp(atok, r->authfp) == 0)
+        r->has_auth = 1;
+      if (strcmp(ptok, "-") != 0 && hex_to_fp(ptok, r->pairfp) == 0)
+        r->has_pair = 1;
+      if (r->has_auth || r->has_pair)
+        (*count)++;
+    }
+    fclose(f);
+    return 0;
+  }
+  /* Legacy single-card files -> first record. */
+  {
+    pair_record_t r;
+    memset(&r, 0, sizeof(r));
+    if (load_fp_any(AUTHFP_PATH, AUTHFP_LEGACY, r.authfp) == 0)
+      r.has_auth = 1;
+    if (load_fp_any(PAIRFP_PATH, PAIRFP_LEGACY, r.pairfp) == 0)
+      r.has_pair = 1;
+    if (r.has_auth || r.has_pair) {
+      recs[0] = r;
+      *count = 1;
+      save_records(recs, 1);
+    }
+  }
+  return 0;
+}
+
+int seedkeeper_pair_append_pending(seedkeeper_card_t *c) {
+  pair_record_t recs[PAIR_MAX_RECORDS];
+  size_t n = 0;
+  if (!c)
+    return -1;
+  load_records(recs, &n);
+  for (size_t i = 0; i < n; i++) {
+    if (recs[i].has_pair &&
+        memcmp(recs[i].pairfp, c->pending_pairfp, 32) == 0)
+      return 0; /* already paired */
+  }
+  if (n >= PAIR_MAX_RECORDS)
+    return -1;
+  memset(&recs[n], 0, sizeof(recs[n]));
+  if (c->pending_auth_ready) {
+    memcpy(recs[n].authfp, c->pending_authfp, 32);
+    recs[n].has_auth = 1;
+  }
+  memcpy(recs[n].pairfp, c->pending_pairfp, 32);
+  recs[n].has_pair = 1;
+  return save_records(recs, n + 1);
+}
+
 /* Selects the applet, reads its status and verifies the PIN.  The NFC
- * bring-up is done by the caller. */
+ * bring-up is done by the caller.  Pairing: with enrolled records, the
+ * card must match one (authentikey first, pairing secret second);
+ * with none, the first card enrolls (TOFU); with pairing_enroll set
+ * (Pair Card ceremony), fingerprints are stashed for the confirm
+ * dialog instead of being checked. */
 static int card_login(seedkeeper_card_t *c, char *err, size_t err_cap) {
   kern_seedkeeper_card_status_t status;
+  pair_record_t recs[PAIR_MAX_RECORDS];
+  size_t nrec = 0;
+  int enroll = c->pairing_enroll;
+  int matched = -1;
+  uint8_t authfp[32];
+  int has_auth = 0;
+  uint8_t secret[SEEDKEEPER_PAIRING_SECRET_LEN];
+  uint8_t pairfp[32];
+  int created = 0;
 
+  c->pairing_enroll = 0;
   if (seedkeeper_refresh(&c->sk) != 0) {
     seedkeeper_page_describe_status(c->sk.last_sw, err, err_cap);
     return -1;
@@ -165,68 +314,92 @@ static int card_login(seedkeeper_card_t *c, char *err, size_t err_cap) {
     snprintf(err, err_cap, "Card is not set up");
     return -1;
   }
-  {
-    uint8_t expected[32];
-    if (load_fp_any(AUTHFP_PATH, AUTHFP_LEGACY, expected) == 0)
-      seedkeeper_set_expected_authentikey_fp(&c->sk, expected);
-  }
-  if (seedkeeper_verify_pin(&c->sk, c->pin) != 0) {
-    seedkeeper_page_describe_status(c->sk.last_sw, err, err_cap);
-    return -1;
-  }
-  {
-    uint8_t fp[32];
-    if (seedkeeper_authentikey_fingerprint(&c->sk, fp) == 0) {
-      uint8_t stored[32];
-      char hex[17];
-      static const char hexd[] = "0123456789abcdef";
-      for (int i = 0; i < 8; i++) {
-        hex[2 * i] = hexd[fp[i] >> 4];
-        hex[2 * i + 1] = hexd[fp[i] & 0xF];
-      }
-      hex[16] = '\0';
-      seedkeeper_page_log("kern-nexus seedkeeper: card authentikey fp %s\n",
-                          hex);
-      if (load_fp_any(AUTHFP_PATH, AUTHFP_LEGACY, stored) != 0)
-        save_fp_file(AUTHFP_PATH, fp); /* first use: pair this card */
-    }
-  }
-  /* Pairing secret: read-or-create the dedicated card secret (this
-   * is the vendor-independent pairing root; the PIN has just been
-   * verified on the card, so export is PIN-gated on-card). */
-  {
-    uint8_t secret[SEEDKEEPER_PAIRING_SECRET_LEN];
-    uint8_t fp[32];
-    uint8_t stored[32];
-    int created = 0;
-    if (seedkeeper_pairing_secret(&c->sk, secret, fp, &created) != 0) {
+  load_records(recs, &nrec);
+
+  if (enroll || nrec == 0) {
+    seedkeeper_set_expected_authentikey_fp(&c->sk, NULL);
+    if (seedkeeper_verify_pin(&c->sk, c->pin) != 0) {
       seedkeeper_page_describe_status(c->sk.last_sw, err, err_cap);
-      secure_memzero(secret, sizeof(secret));
       return -1;
     }
-    if (load_fp_any(PAIRFP_PATH, PAIRFP_LEGACY, stored) == 0) {
-      if (memcmp(fp, stored, sizeof(fp)) != 0) {
+  } else {
+    for (size_t i = 0; i < nrec; i++) {
+      int rc;
+      if (recs[i].has_auth)
+        seedkeeper_set_expected_authentikey_fp(&c->sk, recs[i].authfp);
+      else
+        seedkeeper_set_expected_authentikey_fp(&c->sk, NULL);
+      rc = seedkeeper_verify_pin(&c->sk, c->pin);
+      if (rc == 0) {
+        matched = (int)i;
+        break;
+      }
+      if (rc == SEEDKEEPER_ERR_AUTHFP)
+        continue; /* PIN was never sent; try the next record */
+      seedkeeper_page_describe_status(c->sk.last_sw, err, err_cap);
+      return -1;
+    }
+    if (matched < 0) {
+      snprintf(err, err_cap, "Card not paired");
+      return -1;
+    }
+  }
+
+  has_auth = seedkeeper_authentikey_fingerprint(&c->sk, authfp) == 0;
+  if (has_auth) {
+    char hex[65];
+    fp_to_hex(authfp, hex);
+    hex[16] = '\0';
+    seedkeeper_page_log("kern-nexus seedkeeper: card authentikey fp %s\n",
+                        hex);
+  }
+
+  if (seedkeeper_pairing_secret(&c->sk, secret, pairfp, &created) != 0) {
+    seedkeeper_page_describe_status(c->sk.last_sw, err, err_cap);
+    secure_memzero(secret, sizeof(secret));
+    return -1;
+  }
+
+  if (enroll) {
+    if (has_auth) {
+      memcpy(c->pending_authfp, authfp, 32);
+      c->pending_auth_ready = 1;
+    } else {
+      c->pending_auth_ready = 0;
+    }
+    memcpy(c->pending_pairfp, pairfp, 32);
+  } else if (matched >= 0) {
+    if (recs[matched].has_pair) {
+      if (memcmp(pairfp, recs[matched].pairfp, 32) != 0) {
         snprintf(err, err_cap, "Card pairing mismatch");
         secure_memzero(secret, sizeof(secret));
         return -1;
       }
     } else {
-      char hex[17];
-      static const char hexd[] = "0123456789abcdef";
-      for (int i = 0; i < 8; i++) {
-        hex[2 * i] = hexd[fp[i] >> 4];
-        hex[2 * i + 1] = hexd[fp[i] & 0xF];
-      }
-      hex[16] = '\0';
-      save_fp_file(PAIRFP_PATH, fp);
-      seedkeeper_page_log(
-          "kern-nexus seedkeeper: paired card secret fp %s%s\n", hex,
-          created ? " (created)" : "");
+      memcpy(recs[matched].pairfp, pairfp, 32);
+      recs[matched].has_pair = 1;
+      save_records(recs, nrec);
     }
-    memcpy(c->pairing_secret, secret, sizeof(c->pairing_secret));
-    c->pairing_ready = 1;
-    secure_memzero(secret, sizeof(secret));
+  } else {
+    /* First-ever card: enroll it (TOFU). */
+    pair_record_t *r = &recs[nrec];
+    char hex[65];
+    memset(r, 0, sizeof(*r));
+    if (has_auth) {
+      memcpy(r->authfp, authfp, 32);
+      r->has_auth = 1;
+    }
+    memcpy(r->pairfp, pairfp, 32);
+    r->has_pair = 1;
+    save_records(recs, nrec + 1);
+    fp_to_hex(pairfp, hex);
+    hex[16] = '\0';
+    seedkeeper_page_log("kern-nexus seedkeeper: paired card secret fp %s%s\n",
+                        hex, created ? " (created)" : "");
   }
+  memcpy(c->pairing_secret, secret, sizeof(c->pairing_secret));
+  c->pairing_ready = 1;
+  secure_memzero(secret, sizeof(secret));
   c->logged_in = 1;
   return 0;
 }

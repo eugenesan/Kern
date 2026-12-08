@@ -34,7 +34,16 @@ typedef struct {
    * Root material for the sealed data store. */
   uint8_t pairing_secret[SEEDKEEPER_PAIRING_SECRET_LEN];
   int pairing_ready;
+  /* Pair-card ceremony: next login enrolls instead of checking. */
+  int pairing_enroll;
+  uint8_t pending_authfp[32];
+  int pending_auth_ready;
+  uint8_t pending_pairfp[32];
 } seedkeeper_card_t;
+
+/* Append the pending (just-read) card fingerprints as a new pairing
+ * record.  Returns 0 on success (or if already paired). */
+int seedkeeper_pair_append_pending(seedkeeper_card_t *card);
 
 /* A card command.  Runs on the worker task, so it may block.  Returns 0
  * on success; on failure it fills `err` with a short, user-readable
