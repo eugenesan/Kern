@@ -273,6 +273,21 @@ int seedkeeper_pair_append_pending(seedkeeper_card_t *c) {
   return save_records(recs, n + 1);
 }
 
+/* Remove every pairing record without needing any card present.
+ * Writes an empty records file (a missing file would let load_records
+ * migrate the legacy single-card files back into a record) and
+ * deletes those legacy files too. */
+int seedkeeper_pair_remove_all(void) {
+  pair_record_t dummy;
+  if (save_records(&dummy, 0) != 0)
+    return -1;
+  unlink(AUTHFP_PATH);
+  unlink(PAIRFP_PATH);
+  unlink(AUTHFP_LEGACY);
+  unlink(PAIRFP_LEGACY);
+  return 0;
+}
+
 /* Selects the applet, reads its status and verifies the PIN.  The NFC
  * bring-up is done by the caller.  Pairing: with enrolled records, the
  * card must match one (authentikey first, pairing secret second);
@@ -313,6 +328,19 @@ static int card_login(seedkeeper_card_t *c, char *err, size_t err_cap) {
   if (!status.setup_done) {
     snprintf(err, err_cap, "Card is not set up");
     return -1;
+  }
+  if (!settings_get_seedkeeper_pairing_required() && !enroll) {
+    /* Pairing enforcement off (runtime setting): legacy login -- no
+     * authentikey pinning, no pairing-secret read/create (nothing is
+     * written to the card), no record enrollment.  Records are kept;
+     * turning enforcement back on resumes checking them. */
+    seedkeeper_set_expected_authentikey_fp(&c->sk, NULL);
+    if (seedkeeper_verify_pin(&c->sk, c->pin) != 0) {
+      seedkeeper_page_describe_status(c->sk.last_sw, err, err_cap);
+      return -1;
+    }
+    c->logged_in = 1;
+    return 0;
   }
   load_records(recs, &nrec);
 

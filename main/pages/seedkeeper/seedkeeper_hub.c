@@ -9,6 +9,7 @@
 
 #include "seedkeeper_hub.h"
 
+#include "../../core/settings.h"
 #include "../../ui/dialog.h"
 #include "../../ui/menu.h"
 #include "../../ui/theme_widgets.h"
@@ -508,6 +509,58 @@ static void menu_pair_cb(void) {
   start_op(OP_PAIR);
 }
 
+/* Pairing enforcement toggle and pairing removal: both work without
+ * a card present.  Enforcement off = legacy login (card PIN only);
+ * records are kept either way. */
+static void pairing_toggle_cb(bool confirmed, void *user_data) {
+  (void)user_data;
+  bool now = settings_get_seedkeeper_pairing_required();
+
+  memset(rows_text, 0, sizeof(rows_text));
+  if (confirmed &&
+      settings_set_seedkeeper_pairing_required(!now) == ESP_OK)
+    snprintf(rows_text[0], sizeof(rows_text[0]), "%s",
+             !now ? "Card pairing required: ON"
+                  : "Card pairing required: OFF");
+  else
+    snprintf(rows_text[0], sizeof(rows_text[0]),
+             "Pairing setting unchanged");
+  show_rows("SeedKeeper", rows_back_to_hub);
+}
+
+static void menu_pairing_cb(void) {
+  bool now = settings_get_seedkeeper_pairing_required();
+
+  dialog_show_confirm(now
+                          ? "Turn OFF card pairing requirement?\n\n"
+                            "Any card with its correct card PIN will "
+                            "then be accepted (legacy behavior). "
+                            "Paired-card records are kept."
+                          : "Turn ON card pairing requirement?\n\n"
+                            "Only paired cards may sign in. With no "
+                            "paired cards, the first card that signs "
+                            "in will be paired.",
+                      pairing_toggle_cb, NULL, DIALOG_STYLE_FULLSCREEN);
+}
+
+static void remove_pairings_cb(bool confirmed, void *user_data) {
+  (void)user_data;
+  memset(rows_text, 0, sizeof(rows_text));
+  if (confirmed && seedkeeper_pair_remove_all() == 0)
+    snprintf(rows_text[0], sizeof(rows_text[0]), "All pairings removed");
+  else
+    snprintf(rows_text[0], sizeof(rows_text[0]), "Pairings unchanged");
+  show_rows("SeedKeeper", rows_back_to_hub);
+}
+
+static void menu_remove_pairings_cb(void) {
+  dialog_show_danger_confirm(
+      "Remove all paired cards?\n\n"
+      "Paired cards will no longer be recognized until paired again. "
+      "No card is needed for this.",
+      remove_pairings_cb, NULL, DIALOG_STYLE_OVERLAY);
+}
+
 static void menu_list_cb(void) { start_op(OP_LIST); }
 static void menu_delete_cb(void) { start_op(OP_DELETE); }
 static void menu_info_cb(void) { start_op(OP_INFO); }
@@ -555,6 +608,8 @@ void seedkeeper_hub_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
   ui_menu_add_entry(hub_menu, "Card Info", menu_info_cb);
   ui_menu_add_entry(hub_menu, "Free Space", menu_space_cb);
   ui_menu_add_entry(hub_menu, "Pair Card", menu_pair_cb);
+  ui_menu_add_entry(hub_menu, "Pairing Required", menu_pairing_cb);
+  ui_menu_add_entry(hub_menu, "Remove Pairings", menu_remove_pairings_cb);
   ui_menu_show(hub_menu);
 }
 

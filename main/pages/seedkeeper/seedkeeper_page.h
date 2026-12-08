@@ -45,6 +45,11 @@ typedef struct {
  * record.  Returns 0 on success (or if already paired). */
 int seedkeeper_pair_append_pending(seedkeeper_card_t *card);
 
+/* Remove all pairing records (no card present needed).  Returns 0 on
+ * success.  Enforcement setting is untouched; with enforcement on,
+ * the next card login re-enrolls TOFU-style. */
+int seedkeeper_pair_remove_all(void);
+
 /* A card command.  Runs on the worker task, so it may block.  Returns 0
  * on success; on failure it fills `err` with a short, user-readable
  * reason. */
