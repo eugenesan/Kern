@@ -21,7 +21,6 @@ static const char *KEY_QR_FPS = "qr_fps";
 static const char *KEY_PERMISSIVE_SIGNING = "perm_sign";
 static const char *KEY_PARTIAL_SIGNING = "part_sign";
 static const char *KEY_EXPECTED_OWNED_SIGNING = "exp_own_sign";
-static const char *KEY_SEEDKEEPER_SC_REQUIRED = "sk_sc_req";
 static const char *KEY_SCREENSAVER = "scrn_svr";
 static const char *KEY_SESSION_TIMEOUT = "sess_tout";
 static const char *KEY_DISCLAIMER_VERSION = "disc_ver";
@@ -229,17 +228,6 @@ bool settings_get_expected_owned_signing(void) {
 
 esp_err_t settings_set_expected_owned_signing(bool enabled) {
   return settings_set_bool_and_commit(KEY_EXPECTED_OWNED_SIGNING, enabled);
-}
-
-/* SeedKeeper pairing latch: set once a secure-channel card has been
- * used; while set, PIN/secret operations refuse plaintext-mode cards
- * (downgrade protection).  Cleared only by a full settings reset. */
-bool settings_get_seedkeeper_sc_required(void) {
-  return settings_get_bool_or_default(KEY_SEEDKEEPER_SC_REQUIRED, false);
-}
-
-esp_err_t settings_set_seedkeeper_sc_required(bool required) {
-  return settings_set_bool_and_commit(KEY_SEEDKEEPER_SC_REQUIRED, required);
 }
 
 /* Development switch: /data/kern/dev_no_sleep disables both inactivity

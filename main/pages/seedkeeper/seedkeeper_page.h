@@ -2,9 +2,19 @@
  * The shared SeedKeeper card page.
  *
  * Every SeedKeeper flow (load, new seed, backup, list, delete, card info)
- * needs the same three things: the PIN before the card is touched, a
- * session that survives the user reading a menu, and a way to run a
- * blocking card command off the LVGL thread.  This module owns all three.
+ * needs the same three things: the card identified before the PIN is
+ * typed, a session that survives the user reading a menu, and a way to
+ * run a blocking card command off the LVGL thread.  This module owns all
+ * three.
+ *
+ * Identification comes first because a swapped card must be visible
+ * before the user hands it the PIN: the card is touched read-only
+ * (select, status, secure-channel init) and its authentikey
+ * fingerprint is turned into two words plus a short hex id.  Cards
+ * are trusted -- there is no pairing enforcement -- but a card not
+ * seen yet this runtime is flagged NEW so the user notices a swap.
+ * Only secure-channel cards are accepted; plaintext-mode cards are
+ * refused before any PIN or secret command.
  *
  * The card work runs on the shared worker task and an LVGL timer polls it,
  * so the UI thread never touches the NFC fd and never blocks on an APDU.
@@ -29,6 +39,13 @@ typedef struct {
   kern_seedkeeper_t sk;
   char pin[SEEDKEEPER_PIN_MAX + 1];
   int logged_in;
+  /* Authentikey fingerprint from the pre-PIN identification step
+   * (read-only secure-channel init).  The identified flag binds the
+   * login to this exact card: the secure channel must re-derive the
+   * same fingerprint before the PIN is sent. */
+  uint8_t card_fp[32];
+  int card_identified;
+  int card_is_new; /* fingerprint unseen so far this runtime */
 } seedkeeper_card_t;
 
 /* A card command.  Runs on the worker task, so it may block.  Returns 0
@@ -36,6 +53,21 @@ typedef struct {
  * reason. */
 typedef int (*seedkeeper_op_fn)(seedkeeper_card_t *card, void *ctx, char *err,
                                 size_t err_cap);
+
+/* Identifies the card on the reader without any PIN: brings NFC up,
+ * selects the applet, reads status, refuses plaintext-mode cards,
+ * establishes the secure channel and records the authentikey
+ * fingerprint (plus whether the card is new this runtime).
+ * Blocking: run it on the worker task. */
+int seedkeeper_card_identify(seedkeeper_card_t *card, char *err,
+                             size_t err_cap);
+
+/* Verifies the PIN on the identified session.  When the card was
+ * identified, the secure channel must reproduce the same
+ * authentikey fingerprint before the PIN command is sent.
+ * Blocking: run it on the worker task. */
+int seedkeeper_card_login(seedkeeper_card_t *card, char *err,
+                          size_t err_cap);
 
 /* Brings the card up, selects the applet, reads its status and verifies
  * the PIN.  Blocking: run it on the worker task. */
@@ -96,8 +128,21 @@ void seedkeeper_page_run(const char *progress_text, seedkeeper_op_fn step,
                          void *ctx);
 
 /* Ask for the PIN again (shows the PIN field; the next entry re-opens
- * the card).  Used after a PIN error or on return from a later screen. */
+ * the card).  Used after a PIN error or on return from a later screen.
+ * The card identity already shown is kept: the login re-checks the
+ * fingerprint on the same secure channel before sending the PIN. */
 void seedkeeper_page_show_pin(void);
+
+/* Forget the identified card (runtime seen-set entry kept; the next
+ * identification of the same card is not flagged NEW).  The session
+ * fingerprint binding is dropped, so the next login identifies first. */
+void seedkeeper_page_forget_card(void);
+
+/* Deferred flows: identify the card (worker), show its words, and
+ * call `confirmed_cb` on the UI thread only after the user confirms.
+ * The PIN typed earlier is sent only afterwards, on the identified
+ * secure channel.  Declining forgets the card and returns. */
+void seedkeeper_page_identify_then(void (*confirmed_cb)(void));
 
 /* Shows an error panel on the page.  `retry` may be NULL for an error
  * without a way forward. */
