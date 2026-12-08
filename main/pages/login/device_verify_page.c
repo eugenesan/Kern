@@ -62,16 +62,31 @@ static void heading(const char *msg, lv_color_t color) {
   lv_obj_set_style_margin_top(label, theme_default_padding(), 0);
 }
 
-static void hash_row(const char *name, const uint8_t sha[32], int present) {
-  char buf[160];
+/* "Name: word word" heading: name in bright white, the two words
+ * in theme green (#00FF00 = COLOR_GREEN) via label recolor, so the
+ * value to compare stands out without losing the header. */
+static void words_heading(const char *name, const uint8_t sha[32],
+                          int present) {
   char w1[32] = "", w2[32] = "", short_id[9] = "--------";
-  static const char HEX[] = "0123456789abcdef";
+  char buf[192];
+  lv_obj_t *label;
 
   if (present && device_verify_words)
     device_verify_words(sha, w1, w2, short_id);
-  snprintf(buf, sizeof(buf), "%s: %s %s", name, w1, w2);
-  heading(buf, good_color());
+  snprintf(buf, sizeof(buf), "%s: #00FF00 %s %s#", name, w1, w2);
+  label = text(buf, false);
+  lv_label_set_recolor(label, true);
+  lv_obj_set_style_text_font(label, theme_font_medium(), 0);
+  lv_obj_set_style_text_color(label, primary_color(), 0);
+  lv_obj_set_style_margin_top(label, theme_default_padding(), 0);
   text(short_id, true);
+}
+
+static void hash_row(const char *name, const uint8_t sha[32], int present) {
+  char buf[160];
+  static const char HEX[] = "0123456789abcdef";
+
+  words_heading(name, sha, present);
 
   if (!present) {
     text("(unavailable)", true);
@@ -99,15 +114,10 @@ static int sha_is_zero(const uint8_t sha[32]) {
 }
 
 static void fingerprint_block(const uint8_t sha[32], int present) {
-  char w1[32] = "", w2[32] = "", short_id[9] = "--------";
-  static const char HEX[] = "0123456789abcdef";
   char buf[160];
+  static const char HEX[] = "0123456789abcdef";
 
-  if (present && device_verify_words)
-    device_verify_words(sha, w1, w2, short_id);
-  snprintf(buf, sizeof(buf), "Device Fingerprint: %s %s", w1, w2);
-  heading(buf, good_color());
-  text(short_id, true);
+  words_heading("Device Fingerprint", sha, present);
   if (!present) {
     text("(unavailable)", true);
     return;
