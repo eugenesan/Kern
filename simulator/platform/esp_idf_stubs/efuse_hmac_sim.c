@@ -23,41 +23,51 @@
 #include <string.h>
 #include <sys/stat.h>
 
-static uint8_t s_hmac_key[32];
-static bool s_hmac_key_loaded = false;
+/* Per-block keys (KEY4 for NVS encryption, KEY5 for PIN/words).
+ * A single shared slot let KEY4 provisioning overwrite the KEY5
+ * secret -- slots are independent files: KEY5 keeps the legacy
+ * efuse_hmac.key name, others are efuse_hmac_key<N>.key. */
+#define SIM_HMAC_SLOTS 6
+static uint8_t s_hmac_keys[SIM_HMAC_SLOTS][32];
+static bool s_hmac_loaded[SIM_HMAC_SLOTS];
 
-static void hmac_key_path(char *buf, size_t n) {
-  snprintf(buf, n, "%s/efuse_hmac.key", sim_nvs_get_data_dir());
+static void hmac_key_path(int slot, char *buf, size_t n) {
+  if (slot == EFUSE_BLK_KEY5)
+    snprintf(buf, n, "%s/efuse_hmac.key", sim_nvs_get_data_dir());
+  else
+    snprintf(buf, n, "%s/efuse_hmac_key%d.key", sim_nvs_get_data_dir(), slot);
 }
 
-static void hmac_key_save(void) {
+static void hmac_key_save(int slot) {
   char path[512];
-  hmac_key_path(path, sizeof(path));
+  hmac_key_path(slot, path, sizeof(path));
   FILE *f = fopen(path, "wb");
   if (!f)
     return;
-  fwrite(s_hmac_key, 1, sizeof(s_hmac_key), f);
+  fwrite(s_hmac_keys[slot], 1, 32, f);
   fclose(f);
   chmod(path, 0600);
 }
 
-static const uint8_t *hmac_key(void) {
-  if (s_hmac_key_loaded)
-    return s_hmac_key;
-  s_hmac_key_loaded = true;
+static const uint8_t *hmac_key(int slot) {
+  if (slot < 0 || slot >= SIM_HMAC_SLOTS)
+    slot = EFUSE_BLK_KEY5;
+  if (s_hmac_loaded[slot])
+    return s_hmac_keys[slot];
+  s_hmac_loaded[slot] = true;
   char path[512];
-  hmac_key_path(path, sizeof(path));
+  hmac_key_path(slot, path, sizeof(path));
   FILE *f = fopen(path, "rb");
   if (f) {
-    if (fread(s_hmac_key, 1, sizeof(s_hmac_key), f) == sizeof(s_hmac_key)) {
+    if (fread(s_hmac_keys[slot], 1, 32, f) == 32) {
       fclose(f);
-      return s_hmac_key;
+      return s_hmac_keys[slot];
     }
     fclose(f);
   }
-  esp_fill_random(s_hmac_key, sizeof(s_hmac_key));
-  hmac_key_save();
-  return s_hmac_key;
+  esp_fill_random(s_hmac_keys[slot], 32);
+  hmac_key_save(slot);
+  return s_hmac_keys[slot];
 }
 
 /* Per-block state. KEY5 starts provisioned so pin.c uses the HMAC path by
@@ -127,10 +137,10 @@ esp_err_t esp_efuse_write_key(esp_efuse_block_t block,
                                const void *key, size_t key_size) {
     /* Provisioning path (pin.c supplies a fresh random key): persist
      * it as the device HMAC secret. */
-    if (key && key_size >= sizeof(s_hmac_key)) {
-      memcpy(s_hmac_key, key, sizeof(s_hmac_key));
-      s_hmac_key_loaded = true;
-      hmac_key_save();
+    if (key && block >= 0 && block < SIM_HMAC_SLOTS && key_size >= 32) {
+      memcpy(s_hmac_keys[block], key, 32);
+      s_hmac_loaded[block] = true;
+      hmac_key_save(block);
     }
     efuse_load();
     if (block >= 0 && block < SIM_EFUSE_BLOCKS) {
@@ -165,7 +175,7 @@ esp_err_t esp_hmac_calculate(hmac_key_id_t key_id,
     if (!md) return ESP_FAIL;
 
     int ret = mbedtls_md_hmac(md,
-                               hmac_key(), sizeof(s_hmac_key),
+                               hmac_key((int)key_id), 32,
                                (const unsigned char *)message, message_len,
                                (unsigned char *)hmac);
     return (ret == 0) ? ESP_OK : ESP_FAIL;
