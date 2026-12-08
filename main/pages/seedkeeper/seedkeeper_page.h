@@ -29,6 +29,11 @@ typedef struct {
   kern_seedkeeper_t sk;
   char pin[SEEDKEEPER_PIN_MAX + 1];
   int logged_in;
+  /* Dedicated pairing secret read/created on the card at login
+   * (PIN-gated); held only for the session, scrubbed on logout.
+   * Root material for the sealed data store. */
+  uint8_t pairing_secret[SEEDKEEPER_PAIRING_SECRET_LEN];
+  int pairing_ready;
 } seedkeeper_card_t;
 
 /* A card command.  Runs on the worker task, so it may block.  Returns 0

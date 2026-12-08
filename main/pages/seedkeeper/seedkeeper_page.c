@@ -59,14 +59,16 @@ static void done_open(void *ctx);
 static void show_pin_input(void);
 static void pin_ready_cb(lv_event_t *e);
 
-/* Paired-card authentikey fingerprint (SHA256 of the compressed
- * authentikey pubkey), stored at /data/kern/seedkeeper_authfp on
- * first secure-channel use (TOFU pairing).  The library refuses the
- * handshake if a later card presents a different authentikey. */
+/* Paired-card fingerprints, stored at /data/kern/seedkeeper_authfp
+ * (authentikey, SHA256 of compressed pubkey) and
+ * /data/kern/seedkeeper_pairfp (pairing secret, SHA256 of the card-
+ * resident secret).  Enrolled TOFU-style on first PIN-verified login;
+ * mismatches refuse the session. */
 #define AUTHFP_PATH "/data/kern/seedkeeper_authfp"
+#define PAIRFP_PATH "/data/kern/seedkeeper_pairfp"
 
-static int load_authfp(uint8_t fp[32]) {
-  FILE *f = fopen(AUTHFP_PATH, "rb");
+static int load_fp_file(const char *path, uint8_t fp[32]) {
+  FILE *f = fopen(path, "rb");
   size_t n;
   if (!f)
     return -1;
@@ -75,13 +77,13 @@ static int load_authfp(uint8_t fp[32]) {
   return n == 32 ? 0 : -1;
 }
 
-static void save_authfp(const uint8_t fp[32]) {
-  FILE *f = fopen(AUTHFP_PATH, "wb");
+static void save_fp_file(const char *path, const uint8_t fp[32]) {
+  FILE *f = fopen(path, "wb");
   if (!f)
     return;
   fwrite(fp, 1, 32, f);
   fclose(f);
-  chmod(AUTHFP_PATH, 0600);
+  chmod(path, 0600);
 }
 
 void seedkeeper_page_log(const char *fmt, ...) {
@@ -153,7 +155,7 @@ static int card_login(seedkeeper_card_t *c, char *err, size_t err_cap) {
   }
   {
     uint8_t expected[32];
-    if (load_authfp(expected) == 0)
+    if (load_fp_file(AUTHFP_PATH, expected) == 0)
       seedkeeper_set_expected_authentikey_fp(&c->sk, expected);
   }
   if (seedkeeper_verify_pin(&c->sk, c->pin) != 0) {
@@ -173,9 +175,45 @@ static int card_login(seedkeeper_card_t *c, char *err, size_t err_cap) {
       hex[16] = '\0';
       seedkeeper_page_log("kern-nexus seedkeeper: card authentikey fp %s\n",
                           hex);
-      if (load_authfp(stored) != 0)
-        save_authfp(fp); /* first use: pair this card */
+      if (load_fp_file(AUTHFP_PATH, stored) != 0)
+        save_fp_file(AUTHFP_PATH, fp); /* first use: pair this card */
     }
+  }
+  /* Pairing secret: read-or-create the dedicated card secret (this
+   * is the vendor-independent pairing root; the PIN has just been
+   * verified on the card, so export is PIN-gated on-card). */
+  {
+    uint8_t secret[SEEDKEEPER_PAIRING_SECRET_LEN];
+    uint8_t fp[32];
+    uint8_t stored[32];
+    int created = 0;
+    if (seedkeeper_pairing_secret(&c->sk, secret, fp, &created) != 0) {
+      seedkeeper_page_describe_status(c->sk.last_sw, err, err_cap);
+      secure_memzero(secret, sizeof(secret));
+      return -1;
+    }
+    if (load_fp_file(PAIRFP_PATH, stored) == 0) {
+      if (memcmp(fp, stored, sizeof(fp)) != 0) {
+        snprintf(err, err_cap, "Card pairing mismatch");
+        secure_memzero(secret, sizeof(secret));
+        return -1;
+      }
+    } else {
+      char hex[17];
+      static const char hexd[] = "0123456789abcdef";
+      for (int i = 0; i < 8; i++) {
+        hex[2 * i] = hexd[fp[i] >> 4];
+        hex[2 * i + 1] = hexd[fp[i] & 0xF];
+      }
+      hex[16] = '\0';
+      save_fp_file(PAIRFP_PATH, fp);
+      seedkeeper_page_log(
+          "kern-nexus seedkeeper: paired card secret fp %s%s\n", hex,
+          created ? " (created)" : "");
+    }
+    memcpy(c->pairing_secret, secret, sizeof(c->pairing_secret));
+    c->pairing_ready = 1;
+    secure_memzero(secret, sizeof(secret));
   }
   c->logged_in = 1;
   return 0;
@@ -201,6 +239,8 @@ int seedkeeper_card_open(seedkeeper_card_t *c, const char *pin, char *err,
   memset(c->pin, 0, sizeof(c->pin));
   memcpy(c->pin, copy, len + 1);
   secure_memzero(copy, sizeof(copy));
+  secure_memzero(c->pairing_secret, sizeof(c->pairing_secret));
+  c->pairing_ready = 0;
   c->logged_in = 0;
 
   if (c->nfc.fd < 0 && kern_nfc_open(&c->nfc) != 0) {
