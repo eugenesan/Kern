@@ -290,6 +290,15 @@ static bool unified_script_code(const struct wally_psbt_input *inp,
         input_field(inp, PSBT_IN_REDEEM_SCRIPT_FIELD, &len);
     if (!redeem)
       return false;
+    /* The redeem script must hash to the P2SH scriptPubKey it is
+     * spent through; signing an attacker-substituted scriptCode is a
+     * plain signature under the wrong conditions. */
+    {
+      uint8_t h160[HASH160_LEN];
+      if (wally_hash160(redeem, len, h160, sizeof(h160)) != WALLY_OK ||
+          memcmp(h160, script + 2, HASH160_LEN) != 0)
+        return false;
+    }
     script = redeem;
     /* Nested P2SH-P2WPKH: scriptCode is the P2PKH inside the redeem script. */
     if (segwit && len == 22 && script[0] == OP_0 && script[1] == 20) {
@@ -309,6 +318,12 @@ static bool unified_script_code(const struct wally_psbt_input *inp,
           input_field(inp, PSBT_IN_WITNESS_SCRIPT_FIELD, &len);
       if (!witness)
         return false;
+      {
+        uint8_t h256[SHA256_LEN];
+        if (wally_sha256(witness, len, h256, sizeof(h256)) != WALLY_OK ||
+            memcmp(h256, script + 2, SHA256_LEN) != 0)
+          return false;
+      }
       *code = witness;
       *code_len = len;
       return true;
@@ -336,6 +351,12 @@ static bool unified_script_code(const struct wally_psbt_input *inp,
           input_field(inp, PSBT_IN_WITNESS_SCRIPT_FIELD, &len);
       if (!witness)
         return false;
+      {
+        uint8_t h256[SHA256_LEN];
+        if (wally_sha256(witness, len, h256, sizeof(h256)) != WALLY_OK ||
+            memcmp(h256, script + 2, SHA256_LEN) != 0)
+          return false;
+      }
       *code = witness;
       *code_len = len;
       return true;
@@ -347,17 +368,30 @@ static bool unified_script_code(const struct wally_psbt_input *inp,
   return true;
 }
 
-/* Find the leaf script whose TapLeaf hash is leaf_hash. */
+/* Find the leaf script whose TapLeaf hash is leaf_hash.  BIP371 leaf
+ * scripts carry their version byte (0xC0 for tapscript); strip it so
+ * the sighash's TapLeaf hashing (which prepends the version itself)
+ * matches, and reject other versions rather than mis-hashing them. */
 static const uint8_t *unified_leaf_script(const struct wally_psbt_input *inp,
                                           const uint8_t leaf_hash[32],
                                           size_t *len) {
   for (size_t i = 0; i < inp->taproot_leaf_scripts.num_items; i++) {
     const struct wally_map_item *item = &inp->taproot_leaf_scripts.items[i];
+    const uint8_t *script = item->value;
+    size_t script_len = item->value_len;
     uint8_t hash[32];
-    ush_tapleaf_hash(item->value, item->value_len, hash);
+    if (script_len > 1 && script[0] == 0xC0) {
+      script++;
+      script_len--;
+    } else if (script_len > 1 && (script[0] & 0x80) == 0 &&
+               (script[0] & 1) == 0 && script[0] >= 0x02 &&
+               script[0] < 0xC0) {
+      continue; /* unknown leaf version: not 0xC0 tapscript */
+    }
+    ush_tapleaf_hash(script, script_len, hash);
     if (memcmp(hash, leaf_hash, sizeof(hash)) == 0) {
-      *len = item->value_len;
-      return item->value;
+      *len = script_len;
+      return script;
     }
   }
   return NULL;
@@ -396,6 +430,23 @@ static size_t unified_sign_input(struct wally_psbt *psbt, size_t i,
         const struct wally_map_item *root =
             wally_map_get_integer(&inp->psbt_fields,
                                   PSBT_IN_TAP_MERKLE_ROOT_FIELD);
+        /* The tweaked key must be the output key actually being spent
+         * (libwally's own taproot path checks this; the unified path
+         * must not sign under an attacker-chosen tweaked key). */
+        {
+          uint8_t tweaked_pub[EC_PUBLIC_KEY_LEN];
+          const ush_spent *sp = &ctx->spent[i];
+          if (sp->script_len != 34 || sp->script[0] != 0x51 ||
+              sp->script[1] != 32)
+            continue;
+          if (wally_ec_public_key_bip341_tweak(
+                  pub, EC_PUBLIC_KEY_LEN,
+                  root ? root->value : NULL, root ? root->value_len : 0, 0,
+                  tweaked_pub, sizeof(tweaked_pub)) != WALLY_OK ||
+              memcmp(tweaked_pub + 1, sp->script + 2,
+                     EC_XONLY_PUBLIC_KEY_LEN) != 0)
+            continue;
+        }
         uint8_t tweaked[EC_PRIVATE_KEY_LEN];
         uint8_t sig[EC_SIGNATURE_LEN + 1];
         size_t sig_len = EC_SIGNATURE_LEN;

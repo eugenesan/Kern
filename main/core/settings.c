@@ -232,9 +232,15 @@ esp_err_t settings_set_expected_owned_signing(bool enabled) {
 
 /* Development switch: /data/kern/dev_no_sleep disables both inactivity
  * timers, so a device without a PIN is not locked and powered off while it
- * is being tested over adb.  Absent in a normal install. */
+ * is being tested over adb.  Absent in a normal install.  Honored only
+ * in dev builds (KERN_DEV_FILES): a release signer must never accept
+ * behavior-changing files from /data. */
 static bool dev_no_sleep(void) {
+#ifdef KERN_DEV_FILES
   return access("/data/kern/dev_no_sleep", F_OK) == 0;
+#else
+  return false;
+#endif
 }
 
 uint16_t settings_get_screensaver_timeout(void) {
