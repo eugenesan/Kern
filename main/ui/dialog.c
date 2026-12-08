@@ -266,7 +266,9 @@ static void add_confirm_button(lv_obj_t *dialog, const char *text,
 static void show_confirm_internal(const char *message,
                                   dialog_confirm_callback_t callback,
                                   void *user_data, dialog_style_t style,
-                                  bool danger) {
+                                  bool danger, lv_obj_t **label_out) {
+  if (label_out)
+    *label_out = NULL;
   if (!message)
     return;
 
@@ -298,6 +300,8 @@ static void show_confirm_internal(const char *message,
   lv_obj_t *msg_label = make_message_label(dialog, message, 90);
   lv_label_set_recolor(msg_label, true);
   lv_obj_align(msg_label, LV_ALIGN_TOP_MID, 0, msg_y);
+  if (label_out)
+    *label_out = msg_label;
 
   add_confirm_button(dialog, "No", LV_ALIGN_BOTTOM_LEFT,
                      danger ? encourage_color() : discourage_color(),
@@ -313,13 +317,21 @@ static void show_confirm_internal(const char *message,
 void dialog_show_confirm(const char *message,
                          dialog_confirm_callback_t callback, void *user_data,
                          dialog_style_t style) {
-  show_confirm_internal(message, callback, user_data, style, false);
+  show_confirm_internal(message, callback, user_data, style, false, NULL);
+}
+
+void dialog_show_confirm_ex(const char *message,
+                            dialog_confirm_callback_t callback,
+                            void *user_data, dialog_style_t style,
+                            lv_obj_t **label_out) {
+  show_confirm_internal(message, callback, user_data, style, false,
+                        label_out);
 }
 
 void dialog_show_danger_confirm(const char *message,
                                 dialog_confirm_callback_t callback,
                                 void *user_data, dialog_style_t style) {
-  show_confirm_internal(message, callback, user_data, style, true);
+  show_confirm_internal(message, callback, user_data, style, true, NULL);
 }
 
 lv_obj_t *dialog_show_progress(const char *title, const char *message,

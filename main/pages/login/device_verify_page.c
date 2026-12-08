@@ -25,9 +25,6 @@
 #define TASK_STACK_SIZE 24576
 
 static void (*return_callback)(void) = NULL;
-static void (*save_callback)(void) = NULL;   /* poweroff mode: proceed */
-static void (*cancel_callback)(void) = NULL; /* poweroff mode: abort */
-static bool poweroff_mode = false;
 static lv_obj_t *screen = NULL;
 static lv_obj_t *body = NULL;
 static lv_obj_t *progress = NULL;
@@ -43,8 +40,6 @@ extern int device_verify_measure(device_verify_result_t *out)
 extern void device_verify_words(const uint8_t sha[32], char w1[32],
                                 char w2[32], char short_id[9])
     __attribute__((weak));
-
-static void poweroff_confirm_event_cb(lv_event_t *e);
 
 static void measure_work(void) {
   if (device_verify_measure)
@@ -155,17 +150,6 @@ static void render(void) {
   text("Compare the words and hashes with the values published for "
        "your release. Any mismatch: do not enter a PIN.",
        true);
-
-  if (poweroff_mode) {
-    text("Write down the words above before powering off. Next boot, "
-         "run Verify Device State again (or check the recovery words "
-         "against your note) before entering a PIN.",
-         true);
-    lv_obj_t *btn = theme_create_button(body, "Power off", true);
-    lv_obj_set_style_margin_top(btn, theme_default_padding(), 0);
-    lv_obj_add_event_cb(btn, poweroff_confirm_event_cb, LV_EVENT_CLICKED,
-                        NULL);
-  }
 }
 
 static void poll_cb(lv_timer_t *timer) {
@@ -183,33 +167,15 @@ static void poll_cb(lv_timer_t *timer) {
   render();
 }
 
-static void poweroff_confirm_event_cb(lv_event_t *e) {
-  (void)e;
-  if (save_callback)
-    save_callback();
-}
-
 static void back_cb(lv_event_t *e) {
   (void)e;
-  if (running)
-    return;
-  if (poweroff_mode && cancel_callback) {
-    cancel_callback();
-    return;
-  }
-  if (return_callback)
+  if (!running && return_callback)
     return_callback();
 }
 
-static void page_create_inner(bool poweroff, lv_obj_t *parent,
-                              void (*return_cb)(void),
-                              void (*done_cb)(void),
-                              void (*cancel_cb)(void)) {
+void device_verify_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
   session_cleanup_register(device_verify_page_destroy);
-  poweroff_mode = poweroff;
   return_callback = return_cb;
-  save_callback = done_cb;
-  cancel_callback = cancel_cb;
 
   screen = theme_create_page_container(parent);
   ui_create_back_button(screen, back_cb);
@@ -246,16 +212,6 @@ static void page_create_inner(bool poweroff, lv_obj_t *parent,
   poll_timer = lv_timer_create(poll_cb, 100, NULL);
 }
 
-void device_verify_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
-  page_create_inner(false, parent, return_cb, NULL, NULL);
-}
-
-void device_verify_page_create_poweroff(lv_obj_t *parent,
-                                        void (*done_cb)(void),
-                                        void (*cancel_cb)(void)) {
-  page_create_inner(true, parent, NULL, done_cb, cancel_cb);
-}
-
 void device_verify_page_show(void) { ui_show(screen); }
 
 void device_verify_page_destroy(void) {
@@ -278,7 +234,4 @@ void device_verify_page_destroy(void) {
   }
   body = NULL;
   return_callback = NULL;
-  save_callback = NULL;
-  cancel_callback = NULL;
-  poweroff_mode = false;
 }

@@ -95,8 +95,7 @@ static void back_btn_cb(lv_event_t *e) {
 static void power_btn_cb(lv_event_t *e) {
   (void)e;
   // No key loaded yet at PIN unlock, so nothing to unload (NULL user_data)
-  dialog_show_confirm("Power off?", ui_power_off_confirmed_cb, NULL,
-                      DIALOG_STYLE_OVERLAY);
+  ui_power_off_show_confirm(NULL);
 }
 
 // Top-left corner: back button whenever a cancel path exists (setup, change,

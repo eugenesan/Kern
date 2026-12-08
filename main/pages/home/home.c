@@ -55,12 +55,9 @@ static void settings_button_cb(lv_event_t *e) {
 
 static void power_button_cb(lv_event_t *e) {
   (void)e;
-  const char *msg =
-      bsp_pmic_can_power_off() ? "Power off?" : "Unload key and reboot?";
   // Pass non-NULL user_data to signal "unload key before power-off"
   static const bool unload = true;
-  dialog_show_confirm(msg, ui_power_off_confirmed_cb, (void *)&unload,
-                      DIALOG_STYLE_OVERLAY);
+  ui_power_off_show_confirm((void *)&unload);
 }
 
 /* --- Home UI lifecycle --- */

@@ -38,6 +38,15 @@ void dialog_show_confirm(const char *message,
                          dialog_confirm_callback_t callback, void *user_data,
                          dialog_style_t style);
 
+/* dialog_show_confirm variant that also returns the message label so
+ * the caller can update the text in place (e.g. a fingerprint that
+ * lands asynchronously) without disturbing the buttons.  The label
+ * is valid until the dialog is dismissed; *label_out may be NULL. */
+void dialog_show_confirm_ex(const char *message,
+                            dialog_confirm_callback_t callback,
+                            void *user_data, dialog_style_t style,
+                            lv_obj_t **label_out);
+
 void dialog_show_danger_confirm(const char *message,
                                 dialog_confirm_callback_t callback,
                                 void *user_data, dialog_style_t style);
