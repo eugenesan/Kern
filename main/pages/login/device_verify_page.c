@@ -124,6 +124,11 @@ static void render(void) {
                               : "Bootloader lock: unknown",
        true);
 
+  /* Global fingerprint first: the one value to write down and
+   * compare (stable inputs only; see device_verify.h). */
+  hash_row("Device Fingerprint:", result.global_sha,
+           !sha_is_zero(result.global_sha));
+
   hash_row("Bootloader (aboot)", result.aboot_sha,
            !sha_is_zero(result.aboot_sha));
   hash_row("Recovery (logical)", result.recovery_logical_sha,

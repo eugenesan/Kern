@@ -16,13 +16,17 @@
 /* Power-off confirmation with a light device fingerprint.
  *
  * Tapping Yes powers off immediately -- emergency shutdown is never
- * blocked by measurement.  While the dialog is up, a worker hashes
- * the recovery image and the kern file manifest and the result is
- * written into the dialog text (two words + short id per value) for
- * the user to note down; next boot's Verify Device State run (or a
- * light check against the note) compares.  Tapping Yes first joins
- * the worker via session_lock_now(), so no LVGL object is touched
- * after the screen is cleaned. */
+ * blocked by measurement.  While the dialog is up, a worker runs
+ * the stable-input measurement (aboot/boot/recovery logical
+ * hashes, kern file manifest, manifest, source, lock) and the
+ * whole-device fingerprint -- words + full hash -- plus the
+ * recovery and kern-files values are written into the dialog text
+ * for the user to note down; next boot's Verify Device State run
+ * (or a light check against the note) compares.  The dialog is
+ * created with a placeholder of identical shape so the box and
+ * buttons never move.  Tapping Yes first joins the worker via
+ * session_lock_now(), so no LVGL object is touched after the
+ * screen is cleaned. */
 
 #define TASK_STACK_SIZE 16384
 #define POLL_MS 100
@@ -34,13 +38,15 @@ static lv_timer_t *s_poll = NULL;
 static volatile bool s_done = false;
 static bool s_running = false;
 
+static uint8_t s_global_sha[32];
 static uint8_t s_recovery_sha[32];
 static uint8_t s_kern_files_sha[32];
 static int s_kern_file_count = 0;
 static int s_measure_rc = -1;
 
 /* Weak platform hooks: defined by components/nexus5/platform/. */
-extern int device_verify_light_fingerprint(uint8_t recovery_sha[32],
+extern int device_verify_light_fingerprint(uint8_t global_sha[32],
+                                           uint8_t recovery_sha[32],
                                            uint8_t kern_files_sha[32],
                                            int *kern_file_count)
     __attribute__((weak));
@@ -49,36 +55,59 @@ extern void device_verify_words(const uint8_t sha[32], char w1[32],
     __attribute__((weak));
 
 static void measure_work(void) {
+  memset(s_global_sha, 0, sizeof(s_global_sha));
   memset(s_recovery_sha, 0, sizeof(s_recovery_sha));
   memset(s_kern_files_sha, 0, sizeof(s_kern_files_sha));
   s_kern_file_count = 0;
   ESP_LOGI("POWER", "light fingerprint start");
   if (device_verify_light_fingerprint)
     s_measure_rc = device_verify_light_fingerprint(
-        s_recovery_sha, s_kern_files_sha, &s_kern_file_count);
+        s_global_sha, s_recovery_sha, s_kern_files_sha, &s_kern_file_count);
   ESP_LOGI("POWER", "light fingerprint rc=%d", s_measure_rc);
 }
 
 static void format_fingerprint(void) {
-  char text[384];
+  char text[640];
+  char g1[32] = "", g2[32] = "", gid[9] = "--------";
   char r1[32] = "", r2[32] = "", rid[9] = "--------";
   char k1[32] = "", k2[32] = "", kid[9] = "--------";
+  static const char HEX[] = "0123456789abcdef";
 
   if (s_measure_rc != 0 || !device_verify_words) {
     snprintf(text, sizeof(text),
-             "Power off?\n\n(state fingerprint unavailable)");
+             "Power off?\n\n"
+             "Device Fingerprint: unavailable\n"
+             "Recovery: unavailable\n"
+             "Kern files: unavailable\n\n"
+             "Note the words down; compare next boot before "
+             "entering a PIN.");
     if (s_msg_label)
       lv_label_set_text(s_msg_label, text);
     return;
   }
+  device_verify_words(s_global_sha, g1, g2, gid);
   device_verify_words(s_recovery_sha, r1, r2, rid);
   device_verify_words(s_kern_files_sha, k1, k2, kid);
-  snprintf(text, sizeof(text),
-           "Power off?\n\n"
-           "Recovery %s %s (%s)\n"
-           "Kern files %s %s (%s, %d files)\n\n"
-           "Note these down; compare next boot before entering a PIN.",
-           r1, r2, rid, k1, k2, kid, s_kern_file_count);
+  {
+    /* Full global hash, grouped hex, after the words. */
+    char ghex[80];
+    size_t n = 0;
+    for (int b = 0; b < 32; b++) {
+      if (b && b % 4 == 0)
+        ghex[n++] = ' ';
+      ghex[n++] = HEX[s_global_sha[b] >> 4];
+      ghex[n++] = HEX[s_global_sha[b] & 0x0f];
+    }
+    ghex[n] = '\0';
+    snprintf(text, sizeof(text),
+             "Power off?\n\n"
+             "Device Fingerprint: %s %s\n%s\n"
+             "Recovery: %s %s (%s)\n"
+             "Kern files: %s %s (%s, %d files)\n\n"
+             "Note the words down; compare next boot before "
+             "entering a PIN.",
+             g1, g2, ghex, r1, r2, rid, k1, k2, kid, s_kern_file_count);
+  }
   if (s_msg_label)
     lv_label_set_text(s_msg_label, text);
 }
@@ -183,16 +212,25 @@ void ui_power_off_show_confirm(void *user_data) {
   /* Reserve the final fingerprint's space up front: the overlay
    * box is fitted to its creation text, so creating with the short
    * placeholder would let the buttons be overrun when the longer
-   * text lands.  The placeholder has the same line structure. */
+   * text lands.  The placeholder mirrors the final line structure
+   * exactly (Device Fingerprint words + hash line, Recovery, Kern
+   * files, note) so the box height -- and button position -- never
+   * changes when the real values arrive. */
   msg = bsp_pmic_can_power_off()
             ? "Power off?\n\n"
-              "Recovery -- -- (--------)\n"
-              "Kern files -- -- (--------)\n\n"
-              "(measuring state...)"
+              "Device Fingerprint: -- --\n"
+              "-------- -------- -------- -------- -------- -------- -------- --------\n"
+              "Recovery: -- -- (--------)\n"
+              "Kern files: -- -- (--------)\n\n"
+              "Note the words down; compare next boot before "
+              "entering a PIN."
             : "Unload key and reboot?\n\n"
-              "Recovery -- -- (--------)\n"
-              "Kern files -- -- (--------)\n\n"
-              "(measuring state...)";
+              "Device Fingerprint: -- --\n"
+              "-------- -------- -------- -------- -------- -------- -------- --------\n"
+              "Recovery: -- -- (--------)\n"
+              "Kern files: -- -- (--------)\n\n"
+              "Note the words down; compare next boot before "
+              "entering a PIN.";
   /* Reuse the standard confirm dialog; the message label is updated
    * in place once the light fingerprint lands. */
   dialog_show_confirm_ex(msg, power_confirmed_cb, NULL,
