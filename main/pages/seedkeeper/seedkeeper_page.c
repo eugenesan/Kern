@@ -678,7 +678,10 @@ static int step_identify(seedkeeper_card_t *c, void *ctx, char *err,
 }
 
 /* Runs on the UI thread once identification succeeded: show the
- * card words and ask for confirmation before any PIN field. */
+ * card words and ask for confirmation before any PIN field.  A
+ * card already seen this runtime skips the dialog entirely --
+ * the user confirmed it once; re-identification still bounds the
+ * login to that exact card via the fingerprint pin. */
 static void done_identify(void *ctx) {
   (void)ctx;
   char w1[32], w2[32], hex[17], text[256];
@@ -686,6 +689,11 @@ static void done_identify(void *ctx) {
 
   if (!card.card_identified) {
     seedkeeper_page_error("Card identification failed", NULL);
+    return;
+  }
+  if (!card.card_is_new) {
+    seedkeeper_page_log("kern-nexus seedkeeper: known card, skipping words\n");
+    identify_ack_cb(NULL);
     return;
   }
   card_words(card.card_fp, w1, sizeof(w1), w2, sizeof(w2));
