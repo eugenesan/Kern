@@ -20,6 +20,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 #define WORKER_STACK 12288
 #define ERR_LEN 96
@@ -57,6 +58,31 @@ static int step_open(seedkeeper_card_t *c, void *ctx, char *err,
 static void done_open(void *ctx);
 static void show_pin_input(void);
 static void pin_ready_cb(lv_event_t *e);
+
+/* Paired-card authentikey fingerprint (SHA256 of the compressed
+ * authentikey pubkey), stored at /data/kern/seedkeeper_authfp on
+ * first secure-channel use (TOFU pairing).  The library refuses the
+ * handshake if a later card presents a different authentikey. */
+#define AUTHFP_PATH "/data/kern/seedkeeper_authfp"
+
+static int load_authfp(uint8_t fp[32]) {
+  FILE *f = fopen(AUTHFP_PATH, "rb");
+  size_t n;
+  if (!f)
+    return -1;
+  n = fread(fp, 1, 32, f);
+  fclose(f);
+  return n == 32 ? 0 : -1;
+}
+
+static void save_authfp(const uint8_t fp[32]) {
+  FILE *f = fopen(AUTHFP_PATH, "wb");
+  if (!f)
+    return;
+  fwrite(fp, 1, 32, f);
+  fclose(f);
+  chmod(AUTHFP_PATH, 0600);
+}
 
 void seedkeeper_page_log(const char *fmt, ...) {
   va_list ap;
@@ -125,9 +151,31 @@ static int card_login(seedkeeper_card_t *c, char *err, size_t err_cap) {
     snprintf(err, err_cap, "Card is not set up");
     return -1;
   }
+  {
+    uint8_t expected[32];
+    if (load_authfp(expected) == 0)
+      seedkeeper_set_expected_authentikey_fp(&c->sk, expected);
+  }
   if (seedkeeper_verify_pin(&c->sk, c->pin) != 0) {
     seedkeeper_page_describe_status(c->sk.last_sw, err, err_cap);
     return -1;
+  }
+  {
+    uint8_t fp[32];
+    if (seedkeeper_authentikey_fingerprint(&c->sk, fp) == 0) {
+      uint8_t stored[32];
+      char hex[17];
+      static const char hexd[] = "0123456789abcdef";
+      for (int i = 0; i < 8; i++) {
+        hex[2 * i] = hexd[fp[i] >> 4];
+        hex[2 * i + 1] = hexd[fp[i] & 0xF];
+      }
+      hex[16] = '\0';
+      seedkeeper_page_log("kern-nexus seedkeeper: card authentikey fp %s\n",
+                          hex);
+      if (load_authfp(stored) != 0)
+        save_authfp(fp); /* first use: pair this card */
+    }
   }
   c->logged_in = 1;
   return 0;
