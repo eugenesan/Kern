@@ -234,6 +234,10 @@ esp_err_t pin_compute_anti_phishing(const char *prefix, size_t len,
 // PIN lifecycle
 // ---------------------------------------------------------------------------
 
+bool pin_sealed_store_active(void) {
+  return kern_sealed_store_active && kern_sealed_store_active();
+}
+
 bool pin_is_configured(void) {
   /* Sealed store: the PIN verifier lives inside the encrypted bundle;
    * configured-ness comes from the sealed header instead. */

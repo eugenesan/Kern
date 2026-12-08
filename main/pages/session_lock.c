@@ -43,10 +43,6 @@ static void unlock_finished(void) {
 // declining removes the PIN.
 // ---------------------------------------------------------------------------
 
-/* Sealed-store hook (nexus5 platform provides the strong symbol; the
- * host simulator leaves it weak-undefined = legacy behavior). */
-extern int kern_sealed_store_active(void) __attribute__((weak));
-
 static bool migration_pending(void) {
   /* Sealed store: state is already encrypted at rest under the
    * PIN-derived bundle key, so the plaintext-NVS migration is moot.
@@ -54,7 +50,7 @@ static bool migration_pending(void) {
    * nvs_secure_init can never report encrypted while sealed and the
    * dialog would re-fire on every unlock; its Decline path is also
    * wrong here (it cannot remove the sealed-store PIN). */
-  if (kern_sealed_store_active && kern_sealed_store_active())
+  if (pin_sealed_store_active())
     return false;
   return pin_is_configured() && !nvs_secure_is_encrypted();
 }

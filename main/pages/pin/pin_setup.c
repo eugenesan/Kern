@@ -12,6 +12,11 @@
 #include <lvgl.h>
 #include <string.h>
 
+/* Sealed-store rekey hook (nexus5 platform provides the strong
+ * symbol; weak-undefined elsewhere = no sealed store). */
+extern int kern_sealed_change_pin(const char *new_pin, size_t pin_len,
+                                  int split_pos) __attribute__((weak));
+
 static void pin_mismatch_dismissed_cb(void) {
   pin_transition_to(PIN_STATE_SETUP_FULL_PIN);
 }
@@ -55,6 +60,17 @@ static void deferred_pin_save(lv_timer_t *timer) {
   (void)timer;
   esp_err_t err =
       pin_setup(pin_ctx.setup_pin, pin_ctx.setup_pin_len, pin_ctx.split_pos);
+  if (err == ESP_OK && pin_sealed_store_active()) {
+    /* Sealed change: pin_setup just updated the in-bundle verifier;
+     * now rotate salt + re-derive + reseal the bundle under the new
+     * PIN (the session unlock already proved the previous PIN).
+     * Until the reseal thread's next pass the /run state is sealed
+     * under the new key by kern_sealed_change_pin itself. */
+    if (!kern_sealed_change_pin ||
+        kern_sealed_change_pin(pin_ctx.setup_pin, pin_ctx.setup_pin_len,
+                               pin_ctx.split_pos) != 0)
+      err = ESP_FAIL;
+  }
   pin_clear_buffers();
   pin_dismiss_processing();
   if (err != ESP_OK) {
@@ -79,6 +95,13 @@ static void setup_aborted_dismissed_cb(void) {
 // off KEY4 presence, not PIN presence.
 static void proceed_to_save(void) {
   pin_dismiss_processing();
+  if (pin_sealed_store_active()) {
+    /* Sealed: the bundle is the encryption layer -- skip the
+     * NVS-encryption consent/provisioning entirely (provisioning
+     * would erase the live sealed-session partition). */
+    pin_show_processing(deferred_pin_save);
+    return;
+  }
   if (nvs_secure_is_encrypted()) {
     pin_show_processing(deferred_pin_save);
     return;

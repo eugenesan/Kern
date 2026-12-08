@@ -61,6 +61,9 @@ KERN_WARN_UNUSED_RESULT esp_err_t pin_compute_anti_phishing(
 /* PIN lifecycle. To change a PIN, verify the current one via pin_verify(),
  * then call pin_setup() with the new PIN. */
 KERN_WARN_UNUSED_RESULT bool pin_is_configured(void);
+/* True while a PIN-sealed store is enrolled (nexus5 platform; false
+ * on targets without the platform implementation). */
+KERN_WARN_UNUSED_RESULT bool pin_sealed_store_active(void);
 KERN_WARN_UNUSED_RESULT esp_err_t pin_setup(const char *pin, size_t len,
                                             uint8_t split_pos);
 pin_verify_result_t pin_verify(const char *pin, size_t len);

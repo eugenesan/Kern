@@ -13,6 +13,10 @@
 #include <stdio.h>
 #include <string.h>
 
+/* Sealed-store reset hook (nexus5 platform provides the strong
+ * symbol; weak-undefined elsewhere = no sealed store). */
+extern int kern_sealed_reset(void) __attribute__((weak));
+
 static void restart_cb(lv_timer_t *timer) {
   (void)timer;
   esp_restart();
@@ -20,6 +24,31 @@ static void restart_cb(lv_timer_t *timer) {
 
 static void wrong_pin_dismissed_cb(void) {
   pin_transition_to(PIN_STATE_UNLOCK);
+}
+
+/* Forgot-PIN reset (sealed only): deleting the sealed files is the
+ * whole reset -- the next boot is plaintext mode with no PIN
+ * configured.  Card-resident secrets stay behind the card PIN. */
+static void reset_confirm_cb(bool confirmed, void *user_data) {
+  (void)user_data;
+  if (!confirmed)
+    return;
+  if (kern_sealed_reset && kern_sealed_reset() == 0) {
+    dialog_show_error_timeout("Sealed store reset. Restarting...", NULL, 0);
+    ui_oneshot_start(&pin_ctx.restart_timer, restart_cb, 2000);
+  } else {
+    dialog_show_error_timeout("Reset failed", NULL, 0);
+  }
+}
+
+static void reset_btn_cb(lv_event_t *e) {
+  (void)e;
+  dialog_show_danger_confirm(
+      "Reset sealed store?\n\n"
+      "All sealed device state (PIN, settings, paired cards) will be "
+      "deleted. Secrets on SeedKeeper cards are not affected.\n\n"
+      "This cannot be undone.",
+      reset_confirm_cb, NULL, DIALOG_STYLE_OVERLAY);
 }
 
 static void deferred_verify_cb(lv_timer_t *timer) {
@@ -220,6 +249,14 @@ void pin_build_unlock_entry_state(void) {
     pin_ctx.split_pos = pin_get_split_position();
     lv_obj_add_event_cb(pin_ctx.text_input.keyboard, pin_keystroke_cb,
                         LV_EVENT_VALUE_CHANGED, NULL);
+  }
+
+  if (pin_sealed_store_active() && kern_sealed_reset) {
+    lv_obj_t *reset_btn = theme_create_button(pin_ctx.page_screen,
+                                              "Reset sealed store", false);
+    lv_obj_align(reset_btn, LV_ALIGN_TOP_RIGHT, -theme_default_padding(),
+                 theme_default_padding());
+    lv_obj_add_event_cb(reset_btn, reset_btn_cb, LV_EVENT_CLICKED, NULL);
   }
 }
 
