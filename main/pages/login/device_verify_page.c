@@ -69,8 +69,8 @@ static void hash_row(const char *name, const uint8_t sha[32], int present) {
 
   if (present && device_verify_words)
     device_verify_words(sha, w1, w2, short_id);
-  snprintf(buf, sizeof(buf), "%s  %s %s", name, w1, w2);
-  heading(buf, secondary_color());
+  snprintf(buf, sizeof(buf), "%s %s %s", name, w1, w2);
+  heading(buf, primary_color());
   text(short_id, true);
 
   if (!present) {
@@ -98,54 +98,75 @@ static int sha_is_zero(const uint8_t sha[32]) {
   return 1;
 }
 
+static void fingerprint_block(const uint8_t sha[32], int present) {
+  char w1[32] = "", w2[32] = "", short_id[9] = "--------";
+  static const char HEX[] = "0123456789abcdef";
+  char buf[160];
+
+  heading("Device Fingerprint:", primary_color());
+  if (present && device_verify_words)
+    device_verify_words(sha, w1, w2, short_id);
+  snprintf(buf, sizeof(buf), "%s %s", w1, w2);
+  {
+    lv_obj_t *label = text(buf, false);
+    lv_obj_set_style_text_font(label, theme_font_medium(), 0);
+    lv_obj_set_style_text_color(label, primary_color(), 0);
+  }
+  text(short_id, true);
+  if (!present) {
+    text("(unavailable)", true);
+    return;
+  }
+  size_t n = 0;
+  buf[n++] = 's'; buf[n++] = 'h'; buf[n++] = 'a'; buf[n++] = '2';
+  buf[n++] = '5'; buf[n++] = '6'; buf[n++] = ' ';
+  for (int b = 0; b < 32; b++) {
+    if (b && b % 4 == 0)
+      buf[n++] = ' ';
+    buf[n++] = HEX[sha[b] >> 4];
+    buf[n++] = HEX[sha[b] & 0x0f];
+  }
+  buf[n] = '\0';
+  text(buf, true);
+}
+
 static void render(void) {
   lv_obj_clean(body);
 
-  /* Guidance first, in green: what to do with the values below. */
+  /* Guidance first, in green, header-sized: what to do with the
+   * values below. */
   {
     lv_obj_t *label = text("Compare the Device Fingerprint with "
                            "your note / the published release value. "
                            "Mismatch: do not enter a PIN.",
                            false);
+    lv_obj_set_style_text_font(label, theme_font_medium(), 0);
     lv_obj_set_style_text_color(label, good_color(), 0);
   }
 
   if (!result.ok) {
-    heading("Measurement incomplete", error_color());
+    heading("Measurement incomplete", highlight_color());
     text("Some partitions could not be read. Treat the device as "
          "suspect and do not enter a PIN.",
          true);
   }
 
-  const char *src = "no match (temp boot or firmware changed)";
-  if (result.running_source == 1)
-    src = "the boot partition";
-  else if (result.running_source == 2)
-    src = "the recovery partition";
-  {
-    char buf[160];
-    snprintf(buf, sizeof(buf), "Running firmware is from: %s", src);
-    heading(buf, good_color());
-  }
+  heading("Running firmware", primary_color());
+  text(result.running_source == 1 ? "from the boot partition"
+       : result.running_source == 2
+           ? "from the recovery partition"
+           : "no match (temp boot or firmware changed)",
+       true);
 
+  fingerprint_block(result.global_sha,
+                    !sha_is_zero(result.global_sha));
+
+  hash_row("Bootloader (aboot)", result.aboot_sha,
+           !sha_is_zero(result.aboot_sha));
   text(result.unlocked == 1   ? "Bootloader: unlocked"
        : result.unlocked == 0 ? "Bootloader: locked"
                               : "Bootloader lock: unknown",
        true);
-
-  /* Global fingerprint first: the one value to write down and
-   * compare (stable inputs only; see device_verify.h).  Bright
-   * primary white so it stands out from the detail rows. */
-  {
-    lv_obj_t *label = text("Device Fingerprint:", false);
-    lv_obj_set_style_text_font(label, theme_font_medium(), 0);
-    lv_obj_set_style_text_color(label, primary_color(), 0);
-    lv_obj_set_style_margin_top(label, theme_default_padding(), 0);
-  }
-  hash_row("", result.global_sha, !sha_is_zero(result.global_sha));
-
-  hash_row("Bootloader (aboot)", result.aboot_sha,
-           !sha_is_zero(result.aboot_sha));
   hash_row("Recovery (logical)", result.recovery_logical_sha,
            !sha_is_zero(result.recovery_logical_sha));
   hash_row("Boot (logical)", result.boot_logical_sha,
