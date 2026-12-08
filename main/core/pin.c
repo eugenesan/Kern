@@ -27,6 +27,15 @@ static const char *KEY_MAX_FAIL = "max_fail";
 static const char *KEY_HAS_EFUSE = "has_efuse";
 
 // Salt derivation tags
+/* Sealed-store hooks (nexus5 platform provides strong symbols; the
+ * host simulator leaves them weak-undefined = legacy behavior). */
+extern int kern_sealed_store_active(void) __attribute__((weak));
+extern int kern_sealed_unlock_pin(const char *pin, size_t len)
+    __attribute__((weak));
+extern int kern_sealed_image_identity32(uint8_t out32[32])
+    __attribute__((weak));
+extern int kern_sealed_salt32(uint8_t out32[32]) __attribute__((weak));
+
 static const char *HMAC_SALT_TAG = "C-Krux-PIN-salt-v1";
 static const char *FALLBACK_SALT_TAG = "C-Krux-fallback-salt-v1";
 
@@ -162,11 +171,23 @@ esp_err_t pin_compute_anti_phishing(const char *prefix, size_t len,
     return ESP_FAIL;
   }
 
-  // HMAC(KEY5, prefix_hash)
+  // HMAC(KEY5, prefix_hash || image_identity || seal_salt): words are
+  // bound to the exact boot image + install, so a firmware swap
+  // changes them even if /data state was copied.  Platform getters
+  // are weak: absent (host simulator) keeps the legacy message.
+  uint8_t msg[PIN_HASH_SIZE + 64];
+  size_t msg_len = sizeof(prefix_hash);
+  memcpy(msg, prefix_hash, sizeof(prefix_hash));
+  if (kern_sealed_image_identity32 &&
+      kern_sealed_image_identity32(msg + msg_len) == 0)
+    msg_len += 32;
+  if (kern_sealed_salt32 &&
+      kern_sealed_salt32(msg + msg_len) == 0)
+    msg_len += 32;
   uint8_t hmac_out[32];
-  esp_err_t err =
-      esp_hmac_calculate(HMAC_KEY5, prefix_hash, sizeof(prefix_hash), hmac_out);
+  esp_err_t err = esp_hmac_calculate(HMAC_KEY5, msg, msg_len, hmac_out);
   secure_memzero(prefix_hash, sizeof(prefix_hash));
+  secure_memzero(msg, sizeof(msg));
   if (err != ESP_OK) {
     secure_memzero(hmac_out, sizeof(hmac_out));
     return err;
@@ -213,6 +234,10 @@ esp_err_t pin_compute_anti_phishing(const char *prefix, size_t len,
 // ---------------------------------------------------------------------------
 
 bool pin_is_configured(void) {
+  /* Sealed store: the PIN verifier lives inside the encrypted bundle;
+   * configured-ness comes from the sealed header instead. */
+  if (kern_sealed_store_active && kern_sealed_store_active())
+    return true;
   if (!initialized)
     return false;
   uint8_t hash[PIN_HASH_SIZE];
@@ -271,6 +296,18 @@ esp_err_t pin_setup(const char *pin, size_t len, uint8_t split_pos) {
 pin_verify_result_t pin_verify(const char *pin, size_t len) {
   if (!initialized || !pin || len == 0 || len > PIN_MAX_LENGTH)
     return PIN_VERIFY_WRONG;
+
+  /* Sealed store: PIN correctness is proven by the Argon2d-derived
+   * key decrypting the bundle (AEAD tag).  The platform counts
+   * attempts in the sealed header and crypto-erases at the limit. */
+  if (kern_sealed_store_active && kern_sealed_store_active()) {
+    int rc = kern_sealed_unlock_pin ? kern_sealed_unlock_pin(pin, len) : -1;
+    if (rc == 0)
+      return PIN_VERIFY_OK;
+    if (rc == 1)
+      return PIN_VERIFY_WIPED;
+    return PIN_VERIFY_WRONG;
+  }
 
   uint8_t fail_cnt = 0;
   esp_err_t err = nvs_get_u8(pin_nvs, KEY_FAIL_CNT, &fail_cnt);
