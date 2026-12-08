@@ -30,6 +30,19 @@ static lv_obj_t *threshold_screen = NULL;
 static void show_threshold_page(void);
 static void destroy_threshold_page(void);
 
+/* Sealed-store hook (nexus5 platform provides the strong symbol; the
+ * host simulator leaves it weak-undefined = legacy behavior).  While
+ * sealed, the PIN keys the Argon2d bundle derivation, so the generic
+ * setup/remove flows below must not run: setup would provision NVS
+ * encryption by erasing the live (sealed-session) partition and save
+ * a verifier the sealed unlock ignores, and remove would claim the
+ * PIN is gone while the sealed store still demands it at boot. */
+extern int kern_sealed_store_active(void) __attribute__((weak));
+
+static bool sealed_active(void) {
+  return kern_sealed_store_active && kern_sealed_store_active();
+}
+
 // ---------------------------------------------------------------------------
 // Change PIN
 // ---------------------------------------------------------------------------
@@ -41,6 +54,11 @@ static void change_pin_done(void) {
 
 // PIN was already verified to enter this page, so go straight to setup
 static void change_pin_cb(void) {
+  if (sealed_active()) {
+    dialog_show_error_timeout(
+        "Sealed-store PIN cannot be changed here", NULL, 0);
+    return;
+  }
   ui_menu_hide(settings_menu);
   pin_page_create(lv_screen_active(), PIN_PAGE_SETUP, change_pin_done,
                   change_pin_done);
@@ -107,6 +125,11 @@ static void disable_confirm_result(bool confirmed, void *user_data) {
 }
 
 static void disable_pin_cb(void) {
+  if (sealed_active()) {
+    dialog_show_error_timeout(
+        "Sealed-store PIN cannot be disabled here", NULL, 0);
+    return;
+  }
   dialog_show_danger_confirm("Disable PIN protection?\n\n"
                              "All PIN data will be removed.",
                              disable_confirm_result, NULL,
