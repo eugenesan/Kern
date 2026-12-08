@@ -180,9 +180,19 @@ void ui_power_off_show_confirm(void *user_data) {
   s_done = false;
   s_running = false;
   s_poll_elapsed_ms = 0;
-  msg = bsp_pmic_can_power_off() ? "Power off?\n\n(measuring state...)"
-                                 : "Unload key and reboot?\n\n"
-                                   "(measuring state...)";
+  /* Reserve the final fingerprint's space up front: the overlay
+   * box is fitted to its creation text, so creating with the short
+   * placeholder would let the buttons be overrun when the longer
+   * text lands.  The placeholder has the same line structure. */
+  msg = bsp_pmic_can_power_off()
+            ? "Power off?\n\n"
+              "Recovery -- -- (--------)\n"
+              "Kern files -- -- (--------)\n\n"
+              "(measuring state...)"
+            : "Unload key and reboot?\n\n"
+              "Recovery -- -- (--------)\n"
+              "Kern files -- -- (--------)\n\n"
+              "(measuring state...)";
   /* Reuse the standard confirm dialog; the message label is updated
    * in place once the light fingerprint lands. */
   dialog_show_confirm_ex(msg, power_confirmed_cb, NULL,
