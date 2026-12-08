@@ -101,6 +101,15 @@ static int sha_is_zero(const uint8_t sha[32]) {
 static void render(void) {
   lv_obj_clean(body);
 
+  /* Guidance first, in green: what to do with the values below. */
+  {
+    lv_obj_t *label = text("Compare the Device Fingerprint with "
+                           "your note / the published release value. "
+                           "Mismatch: do not enter a PIN.",
+                           false);
+    lv_obj_set_style_text_color(label, good_color(), 0);
+  }
+
   if (!result.ok) {
     heading("Measurement incomplete", error_color());
     text("Some partitions could not be read. Treat the device as "
@@ -108,14 +117,14 @@ static void render(void) {
          true);
   }
 
-  const char *src = "neither/boot mismatch";
+  const char *src = "no match (temp boot or firmware changed)";
   if (result.running_source == 1)
-    src = "boot";
+    src = "the boot partition";
   else if (result.running_source == 2)
-    src = "recovery";
+    src = "the recovery partition";
   {
-    char buf[128];
-    snprintf(buf, sizeof(buf), "Running kern matches: %s", src);
+    char buf[160];
+    snprintf(buf, sizeof(buf), "Running firmware is from: %s", src);
     heading(buf, good_color());
   }
 
@@ -125,9 +134,15 @@ static void render(void) {
        true);
 
   /* Global fingerprint first: the one value to write down and
-   * compare (stable inputs only; see device_verify.h). */
-  hash_row("Device Fingerprint:", result.global_sha,
-           !sha_is_zero(result.global_sha));
+   * compare (stable inputs only; see device_verify.h).  Bright
+   * primary white so it stands out from the detail rows. */
+  {
+    lv_obj_t *label = text("Device Fingerprint:", false);
+    lv_obj_set_style_text_font(label, theme_font_medium(), 0);
+    lv_obj_set_style_text_color(label, primary_color(), 0);
+    lv_obj_set_style_margin_top(label, theme_default_padding(), 0);
+  }
+  hash_row("", result.global_sha, !sha_is_zero(result.global_sha));
 
   hash_row("Bootloader (aboot)", result.aboot_sha,
            !sha_is_zero(result.aboot_sha));
@@ -151,10 +166,6 @@ static void render(void) {
   } else {
     text("No /kern_manifest in ramdisk (recovery/TWRP image).", true);
   }
-
-  text("Compare the words and hashes with the values published for "
-       "your release. Any mismatch: do not enter a PIN.",
-       true);
 }
 
 static void poll_cb(lv_timer_t *timer) {
