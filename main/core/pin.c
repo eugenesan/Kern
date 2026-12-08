@@ -1,6 +1,7 @@
 // PIN authentication with split-PIN anti-phishing
 
 #include "pin.h"
+#include "nvs_secure.h"
 #include "../utils/secure_mem.h"
 #include "crypto_utils.h"
 #include "pin_attempt.h"
@@ -303,8 +304,14 @@ pin_verify_result_t pin_verify(const char *pin, size_t len) {
    * attempts in the sealed header and crypto-erases at the limit. */
   if (kern_sealed_store_active && kern_sealed_store_active()) {
     int rc = kern_sealed_unlock_pin ? kern_sealed_unlock_pin(pin, len) : -1;
-    if (rc == 0)
+    if (rc == 0) {
+      /* Boot-time nvs_secure_init ran against the empty pre-unlock
+       * partition and stayed unencrypted; retry now that the bundle
+       * (efuse state + KEY4 material) is populated so the storage
+       * migration check in post-unlock sees the encrypted state. */
+      nvs_secure_init();
       return PIN_VERIFY_OK;
+    }
     if (rc == 1)
       return PIN_VERIFY_WIPED;
     return PIN_VERIFY_WRONG;
