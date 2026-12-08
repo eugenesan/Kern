@@ -185,7 +185,7 @@ static int step_generate(seedkeeper_card_t *c, void *ctx, char *err,
     seedkeeper_page_describe_status(c->sk.last_sw, err, err_cap);
     return -1;
   }
-  seedkeeper_page_log("kern-nexus seedkeeper: generated raw secret %04x\n", id);
+  seedkeeper_page_log("kern-nexus seedkeeper: generated raw secret\n");
 
   secret_len = sizeof(secret);
   rc = seedkeeper_export_secret(&c->sk, id, secret, &secret_len);
@@ -246,8 +246,7 @@ static int step_generate(seedkeeper_card_t *c, void *ctx, char *err,
     seedkeeper_page_describe_status(c->sk.last_sw, err, err_cap);
     return -1;
   }
-  seedkeeper_page_log("kern-nexus seedkeeper: stored bip39 secret %04x\n",
-                      bip39_id);
+  seedkeeper_page_log("kern-nexus seedkeeper: stored bip39 secret\n");
 
   memset(new_entropy, 0, sizeof(new_entropy));
   return 0;

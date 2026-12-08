@@ -179,7 +179,7 @@ static int step_import(seedkeeper_card_t *c, void *ctx, char *err,
     seedkeeper_page_describe_status(c->sk.last_sw, err, err_cap);
     return -1;
   }
-  seedkeeper_page_log("kern-nexus seedkeeper: stored secret %04x\n", id);
+  seedkeeper_page_log("kern-nexus seedkeeper: stored secret\n");
   snprintf(stored_id, sizeof(stored_id), "%04x", id);
   return 0;
 }
