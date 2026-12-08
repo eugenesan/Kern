@@ -69,8 +69,8 @@ static void hash_row(const char *name, const uint8_t sha[32], int present) {
 
   if (present && device_verify_words)
     device_verify_words(sha, w1, w2, short_id);
-  snprintf(buf, sizeof(buf), "%s %s %s", name, w1, w2);
-  heading(buf, primary_color());
+  snprintf(buf, sizeof(buf), "%s: %s %s", name, w1, w2);
+  heading(buf, good_color());
   text(short_id, true);
 
   if (!present) {
@@ -103,15 +103,10 @@ static void fingerprint_block(const uint8_t sha[32], int present) {
   static const char HEX[] = "0123456789abcdef";
   char buf[160];
 
-  heading("Device Fingerprint;", primary_color());
   if (present && device_verify_words)
     device_verify_words(sha, w1, w2, short_id);
-  snprintf(buf, sizeof(buf), "%s %s", w1, w2);
-  {
-    lv_obj_t *label = text(buf, false);
-    lv_obj_set_style_text_font(label, theme_font_medium(), 0);
-    lv_obj_set_style_text_color(label, good_color(), 0);
-  }
+  snprintf(buf, sizeof(buf), "Device Fingerprint: %s %s", w1, w2);
+  heading(buf, good_color());
   text(short_id, true);
   if (!present) {
     text("(unavailable)", true);

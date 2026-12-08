@@ -71,8 +71,7 @@ static void format_fingerprint(void) {
   if (s_measure_rc != 0 || !device_verify_words) {
     snprintf(text, sizeof(text),
              "Power off?\n\n"
-             "Device Fingerprint;\n"
-             "unavailable\n\n"
+             "Device Fingerprint: unavailable\n\n"
              "Full details: Settings > Security > "
              "Verify Device State");
     if (s_msg_label)
@@ -84,8 +83,7 @@ static void format_fingerprint(void) {
    * #00FF00 is the theme green (COLOR_GREEN). */
   snprintf(text, sizeof(text),
            "Power off?\n\n"
-           "Device Fingerprint;\n"
-           "#00FF00 %s %s#\n\n"
+           "Device Fingerprint: #00FF00 %s %s#\n\n"
            "Full details: Settings > Security > "
            "Verify Device State",
            g1, g2);
@@ -194,18 +192,16 @@ void ui_power_off_show_confirm(void *user_data) {
    * box is fitted to its creation text, so creating with the short
    * placeholder would let the buttons be overrun when the longer
    * text lands.  The placeholder mirrors the final line structure
-   * exactly (Device Fingerprint; / words / blank / referral) so
-   * the box height -- and button position -- never changes when
-   * the real words arrive. */
+   * exactly (Device Fingerprint: words / blank / referral) so the
+   * box height -- and button position -- never changes when the
+   * real words arrive. */
   msg = bsp_pmic_can_power_off()
             ? "Power off?\n\n"
-              "Device Fingerprint;\n"
-              "-- --\n\n"
+              "Device Fingerprint: -- --\n\n"
               "Full details: Settings > Security > "
               "Verify Device State"
             : "Unload key and reboot?\n\n"
-              "Device Fingerprint;\n"
-              "-- --\n\n"
+              "Device Fingerprint: -- --\n\n"
               "Full details: Settings > Security > "
               "Verify Device State";
   /* Reuse the standard confirm dialog; the message label is updated
