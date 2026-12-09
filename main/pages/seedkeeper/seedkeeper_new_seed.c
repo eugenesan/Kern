@@ -137,6 +137,7 @@ static void words_show(void) {
   lv_obj_set_width(warn, LV_PCT(80));
   lv_obj_set_style_text_align(warn, LV_TEXT_ALIGN_CENTER, 0);
   lv_obj_set_style_text_font(warn, theme_font_small(), 0);
+  theme_apply_label(warn, false);
   lv_obj_align(warn, LV_ALIGN_TOP_MID, 0, 80);
 
   list = lv_obj_create(words_screen);
@@ -147,6 +148,7 @@ static void words_show(void) {
                         LV_FLEX_ALIGN_CENTER);
   lv_obj_set_style_pad_row(list, 4, 0);
   lv_obj_set_style_border_width(list, 0, 0);
+  lv_obj_set_style_bg_opa(list, LV_OPA_TRANSP, 0);
 
   snprintf(copy, sizeof(copy), "%s", new_mnemonic ? new_mnemonic : "");
   word = strtok(copy, " ");
@@ -156,6 +158,7 @@ static void words_show(void) {
     lv_obj_t *label = lv_label_create(list);
     lv_label_set_text(label, line);
     lv_obj_set_style_text_font(label, theme_font_medium(), 0);
+    theme_apply_label(label, false);
     index++;
     word = strtok(NULL, " ");
   }
