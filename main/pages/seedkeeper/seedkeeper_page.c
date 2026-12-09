@@ -204,14 +204,19 @@ static int card_identify(seedkeeper_card_t *c, char *err, size_t err_cap) {
  * card swapped between identification and PIN entry is refused
  * without the PIN ever reaching it. */
 static int card_login(seedkeeper_card_t *c, char *err, size_t err_cap) {
+  int rc;
+
   if (c->card_identified)
     seedkeeper_set_expected_authentikey_fp(&c->sk, c->card_fp);
   else
     seedkeeper_set_expected_authentikey_fp(&c->sk, NULL);
 
-  if (seedkeeper_verify_pin(&c->sk, c->pin) != 0) {
-    if (c->sk.last_sw == 0 && c->card_identified)
+  rc = seedkeeper_verify_pin(&c->sk, c->pin);
+  if (rc != 0) {
+    if (rc == SEEDKEEPER_ERR_AUTHFP && c->card_identified)
       snprintf(err, err_cap, "Card changed; tap it again");
+    else if (rc == SEEDKEEPER_ERR_IO || c->sk.last_sw == 0)
+      snprintf(err, err_cap, "Card communication failed");
     else
       seedkeeper_page_describe_status(c->sk.last_sw, err, err_cap);
     return -1;
@@ -285,25 +290,24 @@ int seedkeeper_card_open(seedkeeper_card_t *c, const char *pin, char *err,
   secure_memzero(copy, sizeof(copy));
   c->logged_in = 0;
 
-  /* Fast path: card already identified on this page-life and the
-   * link is still up -- reuse the session instead of a second full
-   * bring-up + SC handshake (which doubled RF time and made card
-   * loss mid-flow likely).  card_login re-pins the fingerprint, so
-   * the SC must still reproduce it before VERIFY_PIN is sent; a
-   * dead link surfaces as a login failure and the caller's retry
-   * (relogin) re-identifies from scratch. */
-  if (c->card_identified && c->sk.secure_ready)
-    return card_login(c, err, err_cap);
+  /* Fast path: card already identified on this page-life -- reuse
+   * the session instead of a second full bring-up + SC handshake
+   * (which doubled RF time and made card loss mid-flow likely).
+   * card_login re-pins the fingerprint, so the SC must still
+   * reproduce it before VERIFY_PIN is sent.  On link loss (the
+   * common case: card put down to type the PIN) fall through to
+   * the full bring-up below with the already-typed PIN -- the
+   * user re-taps.  A wrong PIN (real card SW) returns at once and
+   * never re-polls. */
   if (c->card_identified && c->sk.selected) {
-    /* Identified but SC dropped: still bound to the fingerprint. */
     int rc = card_login(c, err, err_cap);
     if (rc == 0)
       return 0;
-    /* Fall through to full re-identify below only on link loss;
-     * a wrong PIN must not re-poll (would burn PIN attempts/time). */
     if (c->sk.last_sw != 0 && c->sk.last_sw != 0x6E00 &&
         c->sk.last_sw != 0x6D00)
       return rc;
+    /* Link loss: fall through to full re-identify + login. */
+    c->card_identified = 0;
   }
 
   if (c->nfc.fd < 0 && kern_nfc_open(&c->nfc) != 0) {
