@@ -183,6 +183,8 @@ set(APP_CORE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_audit.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_classify.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_sign.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/unified_sighash.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/unified_sha256.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_gate.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_parse.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_review.c
@@ -294,13 +296,20 @@ set(APP_PAGE_SOURCES
     ${APP_PAGES_DIR}/login/login_scan.c
     ${APP_PAGES_DIR}/login/login_settings.c
     ${APP_PAGES_DIR}/login/security_settings.c
+    ${APP_PAGES_DIR}/login/device_verify_page.c
     ${APP_PAGES_DIR}/login/secure_boot_page.c
     ${APP_PAGES_DIR}/login/about.c
     # Load mnemonic
     ${APP_PAGES_DIR}/load_mnemonic/load_menu.c
+    ${APP_PAGES_DIR}/load_mnemonic/load_seedkeeper.c
     ${APP_PAGES_DIR}/load_mnemonic/load_storage.c
     ${APP_PAGES_DIR}/load_mnemonic/manual_input.c
     ${APP_PAGES_DIR}/load_mnemonic/word_numbers_input.c
+    # SeedKeeper card flows (Nexus 5 fork additions)
+    ${APP_PAGES_DIR}/seedkeeper/seedkeeper_page.c
+    ${APP_PAGES_DIR}/seedkeeper/seedkeeper_hub.c
+    ${APP_PAGES_DIR}/seedkeeper/seedkeeper_backup.c
+    ${APP_PAGES_DIR}/seedkeeper/seedkeeper_new_seed.c
     # New mnemonic
     ${APP_PAGES_DIR}/new_mnemonic/new_mnemonic_menu.c
     ${APP_PAGES_DIR}/new_mnemonic/dice_rolls.c
@@ -366,6 +375,16 @@ file(GLOB KQUIRC_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../components/k_quirc/src/*
 file(GLOB_RECURSE CUR_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../components/cUR/src/*.c)
 file(GLOB BIP138_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/../components/bip138/src/*.c)
 
+# SeedKeeper card stack (fork additions): applet library + NFC
+# dispatcher/BCM backend.  On host /dev/bcm2079x is absent and card
+# operations fail cleanly ("NFC device unavailable").
+set(SEEDKEEPER_NFC_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/seedkeeper/seedkeeper.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/nfc/nfc.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/nfc/nfc_bcm2079x.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/nfc/nfc_nci.c
+)
+
 add_library(lvgl STATIC
     ${LVGL_SOURCES}
 )
@@ -404,6 +423,7 @@ add_executable(kern_simulator
     ${KQUIRC_SOURCES}
     ${CUR_SOURCES}
     ${BIP138_SOURCES}
+    ${SEEDKEEPER_NFC_SOURCES}
 )
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../main/core/sb_digests.cmake)
@@ -431,6 +451,11 @@ target_include_directories(kern_simulator PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../components/k_quirc/src
     ${CMAKE_CURRENT_SOURCE_DIR}/../components/cUR/src
     ${CMAKE_CURRENT_SOURCE_DIR}/../components/video
+    # Nexus 5 platform header-only (device_verify.h weak symbols in
+    # power.c; implementation stays unlinked here -> "unavailable")
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/nexus5/platform
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/seedkeeper
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/nfc
     # LVGL
     ${LVGL_DIR}
     ${LVGL_DIR}/src
