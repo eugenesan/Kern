@@ -61,8 +61,14 @@ static void start_export(void);
 
 static void choose_header(size_t index) {
   selected_header = index;
-  if (sk_menu)
-    ui_menu_hide(sk_menu);
+  /* Destroy the menu screen outright, don't just hide the menu
+   * container: the fullscreen screen (and its back button, a
+   * sibling of the container) would otherwise stay on top of every
+   * later screen -- the PIN screen shown when backing out of key
+   * confirmation, and error panels (children of the seedkeeper
+   * screen) -- leaving a blank screen that needs a second back
+   * press (the stale menu's) to dismiss. */
+  menu_destroy();
   start_export();
 }
 
