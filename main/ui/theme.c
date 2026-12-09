@@ -109,6 +109,18 @@ const lv_font_t *theme_font_medium(void) { return &font_medium; }
 
 const lv_font_t *theme_font_large(void) { return &font_large; }
 
+int32_t theme_keyboard_height(int32_t top_y, int min_rows) {
+  int32_t h = (scr_h - top_y) / 2;
+  int32_t max_h = scr_h / 2;
+  int32_t min_h = theme_button_height() * min_rows;
+
+  if (h > max_h)
+    h = max_h;
+  if (h < min_h)
+    h = min_h;
+  return h;
+}
+
 int theme_screen_width(void) { return scr_w; }
 int theme_screen_height(void) { return scr_h; }
 int theme_min_dim(void) { return scr_min_dim; }
