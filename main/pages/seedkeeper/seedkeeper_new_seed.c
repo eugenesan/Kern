@@ -40,15 +40,13 @@
 static char *new_mnemonic = NULL;
 static uint8_t new_entropy[SEED_BYTES];
 
-/* Temp-secret orphan cleanup across attempts in one page life: a
- * generate/export response lost to a B2 timeout still leaves the
- * secret(s) stored on the card, and the host never learns the id.
- * The first attempt snapshots the maximum id present; later
- * attempts delete temp-labelled secrets above that floor.  Secrets
- * predating this page life (including a user's own kern-entropy
- * backup) are never touched. */
-static uint16_t temp_floor_id = 0;
-static int temp_floor_valid = 0;
+/* Temp-secret orphan cleanup: a generate/export response lost to
+ * a B2 timeout still leaves the temp secret stored on the card,
+ * and the host never learns its id.  RAW_LABEL is this flow's
+ * deterministic temp namespace (never a user backup label in
+ * practice), so every attempt first deletes all instances of it
+ * (and the legacy type-0x80 "entropy" companion) left by earlier
+ * interrupted attempts, in any page life. */
 static kern_seedkeeper_header_t temp_hdrs[64];
 static void (*return_callback)(void) = NULL;
 static void (*success_callback)(void) = NULL;
@@ -154,7 +152,7 @@ static void words_show(void) {
     snprintf(line, sizeof(line), "%2u. %s", (unsigned)(index + 1), word);
     lv_obj_t *label = lv_label_create(list);
     lv_label_set_text(label, line);
-    lv_obj_set_style_text_font(label, theme_font_medium(), 0);
+    lv_obj_set_style_text_font(label, theme_font_large(), 0);
     theme_apply_label(label, false);
     index++;
     word = strtok(NULL, " ");
@@ -176,25 +174,15 @@ static int is_temp_header(const kern_seedkeeper_header_t *h) {
   return h->type == 0x80 && strcmp(h->label, "entropy") == 0;
 }
 
-/* Best-effort: list the card, snapshot the id floor on first use,
- * then delete temp-labelled secrets above it (orphans of failed
- * attempts earlier in this page life). */
+/* Best-effort: list the card and delete every temp-labelled
+ * secret (orphans of interrupted attempts, any page life). */
 static void temp_cleanup(seedkeeper_card_t *c) {
   size_t n = sizeof(temp_hdrs) / sizeof(temp_hdrs[0]);
-  uint16_t max_id = 0;
 
   if (seedkeeper_list_headers(&c->sk, temp_hdrs, &n) != 0)
     return;
-  for (size_t i = 0; i < n; i++)
-    if (temp_hdrs[i].id > max_id)
-      max_id = temp_hdrs[i].id;
-  if (!temp_floor_valid) {
-    temp_floor_id = max_id;
-    temp_floor_valid = 1;
-    return;
-  }
   for (size_t i = 0; i < n; i++) {
-    if (temp_hdrs[i].id > temp_floor_id && is_temp_header(&temp_hdrs[i]))
+    if (is_temp_header(&temp_hdrs[i]))
       (void)seedkeeper_reset_secret(&c->sk, temp_hdrs[i].id);
   }
 }
@@ -213,8 +201,8 @@ static int step_generate(seedkeeper_card_t *c, void *ctx, char *err,
 
   (void)ctx;
 
-  /* Remove temp orphans from earlier failed attempts in this page
-   * life before generating another pair. */
+  /* Remove temp orphans from earlier interrupted attempts before
+   * generating again (deterministic RAW_LABEL namespace). */
   temp_cleanup(c);
 
   {
@@ -348,8 +336,6 @@ void seedkeeper_new_seed_page_create(lv_obj_t *parent, void (*return_cb)(void),
 
   SECURE_FREE_STRING(new_mnemonic);
   memset(new_entropy, 0, sizeof(new_entropy));
-  temp_floor_valid = 0;
-  temp_floor_id = 0;
 
   seedkeeper_page_create(lv_screen_active(), "New Seed", card_return_cb,
                           card_opened);

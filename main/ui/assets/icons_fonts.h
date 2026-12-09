@@ -67,6 +67,13 @@ static theme_font_pair_t font_pair_for_size(uint16_t size) {
   case 40:
     return (theme_font_pair_t){&lv_font_montserrat_40, &icons_40};
 #endif
+#if LV_FONT_MONTSERRAT_48
+  /* Text-only large size (words screen, PIN tip): icon fallback
+   * reuses the 40px set until the next bake_icons run emits
+   * icons_48 (48 added to SIZES there). */
+  case 48:
+    return (theme_font_pair_t){&lv_font_montserrat_48, &icons_40};
+#endif
   default:
     break;
   }

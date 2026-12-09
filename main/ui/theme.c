@@ -6,6 +6,7 @@
 // Mutable font copies with icon fallbacks
 static lv_font_t font_small;
 static lv_font_t font_medium;
+static lv_font_t font_large;
 
 // Cached screen dimensions and derived sizes (set once in theme_init)
 static int32_t scr_w;
@@ -67,6 +68,10 @@ void theme_init(void) {
   font_medium = *medium.text;
   font_medium.fallback = medium.icon;
 
+  theme_font_pair_t large = font_pair_for_size(48);
+  font_large = *large.text;
+  font_large.fallback = large.icon;
+
   theme_widgets_init();
 }
 
@@ -101,6 +106,8 @@ lv_color_t accent_color(void) { return COLOR_CYAN; }
 const lv_font_t *theme_font_small(void) { return &font_small; }
 
 const lv_font_t *theme_font_medium(void) { return &font_medium; }
+
+const lv_font_t *theme_font_large(void) { return &font_large; }
 
 int theme_screen_width(void) { return scr_w; }
 int theme_screen_height(void) { return scr_h; }

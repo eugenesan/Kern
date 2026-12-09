@@ -24,6 +24,9 @@ lv_color_t accent_color(void);
 // Theme fonts
 const lv_font_t *theme_font_small(void);
 const lv_font_t *theme_font_medium(void);
+/* Largest text size (Montserrat 48), for security-critical copy the
+ * user must read accurately at arm's length: seed words, PIN tip. */
+const lv_font_t *theme_font_large(void);
 
 // Screen dimensions (cached, never changes at runtime)
 int theme_screen_width(void);

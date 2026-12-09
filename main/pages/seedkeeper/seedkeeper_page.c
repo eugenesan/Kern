@@ -643,8 +643,11 @@ static void show_pin_input(void) {
   ui_text_input_show(&pin_input);
 
   /* Identification is opt-in (SeedKeeper > Identify Card) and no
-   * longer runs automatically before the PIN: recommend it on the
-   * PIN screen until some card has been identified this runtime. */
+   * longer runs automatically before the PIN.  The recommendation
+   * stays on every PIN screen at large size: at PIN entry we
+   * cannot know whether the card about to be used is the one
+   * identified earlier -- a different card may have been swapped
+   * in since. */
   if (sk_screen) {
     if (!pin_hint) {
       pin_hint = lv_label_create(sk_screen);
@@ -653,17 +656,12 @@ static void show_pin_input(void) {
       lv_obj_align_to(pin_hint, pin_input.textarea,
                       LV_ALIGN_OUT_BOTTOM_MID, 0, 10);
       theme_apply_label(pin_hint, false);
-      lv_obj_set_style_text_font(pin_hint, theme_font_small(), 0);
+      lv_obj_set_style_text_font(pin_hint, theme_font_large(), 0);
     }
-    if (card.card_identified || seen_card_count > 0) {
-      lv_obj_add_flag(pin_hint, LV_OBJ_FLAG_HIDDEN);
-    } else {
-      lv_label_set_text(
-          pin_hint,
-          "Tip: SeedKeeper > Identify Card shows the card words to "
-          "check before entering the PIN.");
-      lv_obj_clear_flag(pin_hint, LV_OBJ_FLAG_HIDDEN);
-    }
+    lv_label_set_text(pin_hint,
+                      "Before using a card: SeedKeeper > Identify Card "
+                      "to check its words.");
+    lv_obj_clear_flag(pin_hint, LV_OBJ_FLAG_HIDDEN);
   }
 }
 
