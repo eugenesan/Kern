@@ -643,7 +643,8 @@ static void show_pin_input(void) {
       pin_hint = lv_label_create(sk_screen);
       lv_label_set_long_mode(pin_hint, LV_LABEL_LONG_WRAP);
       lv_obj_set_width(pin_hint, LV_PCT(85));
-      lv_obj_align(pin_hint, LV_ALIGN_TOP_MID, 0, 190);
+      lv_obj_align_to(pin_hint, pin_input.textarea,
+                      LV_ALIGN_OUT_BOTTOM_MID, 0, 10);
       theme_apply_label(pin_hint, false);
       lv_obj_set_style_text_font(pin_hint, theme_font_small(), 0);
     }

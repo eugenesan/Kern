@@ -296,7 +296,13 @@ static void card_return_cb(void) {
 }
 
 static void card_opened(void) {
-  seedkeeper_page_run("Generating a seed on the card...", step_generate, false,
+  /* Link-loss retry on: a mid-generate B2 kills the session, and a
+   * plain rerun of step_generate would then fail instantly on the
+   * dead session ("comm error" on Retry before the card is even
+   * presented).  With the retry, card_run relogins (fresh tap) and
+   * reruns the generation, for both the automatic and the manual
+   * (error-panel) retry. */
+  seedkeeper_page_run("Generating a seed on the card...", step_generate, true,
                        done_generate, NULL);
 }
 
