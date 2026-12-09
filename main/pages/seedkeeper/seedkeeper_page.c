@@ -111,18 +111,22 @@ static int nfc_transmit(void *ctx, const uint8_t *apdu, size_t apdu_len,
 }
 
 static int nfc_reactivate(void *ctx) {
-  /* Short bounded wait (one poll window): reactivate runs inside
-   * SC-init retries, and a full 30 s stake per attempt stacked the
-   * tap dialog into minutes.  The phase cues keep the user tapping
-   * through the handshake retries. */
+  /* SC-init retries: try the light-touch reactivation first (no
+   * power cycle; the field stays almost continuously on, so a held
+   * card stays coupled and attempts cycle in ~1 s).  Only when the
+   * chip is unconfigured or the card is gone do we stake a bounded
+   * full prepare + one poll window.  Phase cues keep the user
+   * holding/tapping through the retries. */
   kern_nfc_t *nfc = (kern_nfc_t *)ctx;
-  int rc;
+  int rc = kern_nfc_reactivate(nfc);
 
-  progress_phase = 1;
-  rc = kern_nfc_prepare(nfc);
-  if (rc == 0) {
-    progress_phase = 2;
-    rc = kern_nfc_wait_card_ms(nfc, 8000);
+  if (rc != 0) {
+    progress_phase = 1;
+    rc = kern_nfc_prepare(nfc);
+    if (rc == 0) {
+      progress_phase = 2;
+      rc = kern_nfc_wait_card_ms(nfc, 8000);
+    }
   }
   if (rc == 0)
     progress_phase = 3;
