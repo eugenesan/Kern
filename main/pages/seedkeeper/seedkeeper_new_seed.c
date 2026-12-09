@@ -37,7 +37,9 @@
 
 #define SEED_BYTES 32 /* 256 bits of entropy -> 24 words */
 #define RAW_LABEL "kern-entropy"
-#define BIP39_LABEL "kern"
+/* Imported BIP39 secrets are labelled kern-<entropy[0..1] hex> so
+ * successive New Seed wallets stay distinguishable in Load/List
+ * (a bare "kern" duplicated per successful generation). */
 #define MAX_WORDS 24
 
 static char *new_mnemonic = NULL;
@@ -320,9 +322,16 @@ static int step_generate(seedkeeper_card_t *c, void *ctx, char *err,
     snprintf(err, err_cap, "Could not pack the secret");
     return -1;
   }
-  rc = seedkeeper_import_secret(&c->sk, SEEDKEEPER_TYPE_MASTERSEED,
-                                 SEEDKEEPER_SUBTYPE_BIP39, BIP39_LABEL, payload,
-                                 payload_len, &bip39_id, fingerprint);
+  {
+    char bip39_label[16];
+
+    snprintf(bip39_label, sizeof(bip39_label), "kern-%02x%02x",
+             new_entropy[0], new_entropy[1]);
+    rc = seedkeeper_import_secret(&c->sk, SEEDKEEPER_TYPE_MASTERSEED,
+                                  SEEDKEEPER_SUBTYPE_BIP39, bip39_label,
+                                  payload, payload_len, &bip39_id,
+                                  fingerprint);
+  }
   memset(payload, 0, sizeof(payload));
   if (rc != 0) {
     seedkeeper_page_describe_status(c->sk.last_sw, err, err_cap);
