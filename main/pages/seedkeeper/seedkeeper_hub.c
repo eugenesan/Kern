@@ -461,6 +461,16 @@ static void menu_list_cb(void) { start_op(OP_LIST); }
 static void menu_info_cb(void) { start_op(OP_INFO); }
 static void menu_space_cb(void) { start_op(OP_SPACE); }
 
+/* Standalone identification: shows the card words, no PIN.  The PIN
+ * screens recommend this until a card was identified this runtime. */
+static void menu_identify_cb(void) {
+  if (hub_menu)
+    ui_menu_hide(hub_menu);
+  seedkeeper_page_create_identify(lv_screen_active(), "Identify Card",
+                                  hub_page_return_cb);
+  seedkeeper_page_show();
+}
+
 /* Back from the card page or from a result: the hub is still there. */
 static void hub_page_return_cb(void) {
   destroy_rows();
@@ -498,6 +508,7 @@ void seedkeeper_hub_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
   if (!hub_menu)
     return;
 
+  ui_menu_add_entry(hub_menu, "Identify Card", menu_identify_cb);
   ui_menu_add_entry(hub_menu, "List/Delete Secrets", menu_list_cb);
   ui_menu_add_entry(hub_menu, "Card Info", menu_info_cb);
   ui_menu_add_entry(hub_menu, "Free Space", menu_space_cb);

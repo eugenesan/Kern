@@ -73,9 +73,9 @@ static void return_from_passphrase_cb(void) {
   seedkeeper_page_show();
 }
 
-static void card_identified(void) {
-  /* Card identified and confirmed: the write's login re-checks the
-   * fingerprint on the secure channel before sending the PIN. */
+static void start_write(void) {
+  /* The write's relogin identifies and verifies the PIN in its one
+   * presentation. */
   seedkeeper_page_run("Tap the card and hold it...", step_write, false,
                        done_import, NULL);
 }
@@ -84,13 +84,13 @@ static void passphrase_ready_cb(const char *passphrase) {
   snprintf(secret_passphrase, sizeof(secret_passphrase), "%s",
            passphrase ? passphrase : "");
   passphrase_page_destroy();
-  /* The label and the passphrase are in hand; now identify the card
-   * (words first), then tap and write.  Every attempt -- the first
-   * one and any retry -- starts from a fresh select and login: a
-   * card that was removed, restarted or left the field is a new card
-   * as far as the applet session is concerned, and a command sent
-   * into the old session lands on the card manager. */
-  seedkeeper_page_identify_then(card_identified);
+  /* The label and the passphrase are in hand; now tap and write.
+   * Every attempt -- the first one and any retry -- starts from a
+   * fresh select, identification and login: a card that was
+   * removed, restarted or left the field is a new card as far as
+   * the applet session is concerned, and a command sent into the
+   * old session lands on the card manager. */
+  start_write();
 }
 
 /* --- the card work ------------------------------------------------------ */
@@ -111,12 +111,11 @@ static bool seed_fingerprint(const uint8_t *seed, size_t seed_len,
   return ok;
 }
 
-/* Runs on the worker task.  Re-selects the applet, re-identifies the
- * card (the fingerprint must still match the confirmed one) and
- * verifies the PIN, then writes.  The login is redone on every
- * attempt, including a retry: the card may have left the field or
- * restarted since the last one, and the selection and the secure
- * channel do not survive that. */
+/* Runs on the worker task.  Re-selects the applet, identifies the
+ * card and verifies the PIN, then writes.  The login is redone on
+ * every attempt, including a retry: the card may have left the
+ * field or restarted since the last one, and the selection and the
+ * secure channel do not survive that. */
 static int step_write(seedkeeper_card_t *c, void *ctx, char *err,
                       size_t err_cap) {
   if (seedkeeper_card_relogin(c, err, err_cap) != 0)

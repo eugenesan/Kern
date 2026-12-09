@@ -28,6 +28,7 @@
 
 static lv_obj_t *sk_screen = NULL;
 static ui_text_input_t pin_input = {0};
+static lv_obj_t *pin_hint = NULL;
 static lv_obj_t *progress_dialog = NULL;
 static lv_obj_t *error_panel = NULL;
 static void (*error_retry_cb)(void) = NULL;
@@ -66,8 +67,8 @@ static int step_open(seedkeeper_card_t *c, void *ctx, char *err,
 static int step_identify(seedkeeper_card_t *c, void *ctx, char *err,
                          size_t err_cap);
 static void done_open(void *ctx);
-static void done_identify(void *ctx);
-static void identify_ack_cb(void *user_data);
+static void done_identify_only(void *ctx);
+static void finish_return(void);
 static void show_pin_input(void);
 static void pin_ready_cb(lv_event_t *e);
 
@@ -340,12 +341,11 @@ int seedkeeper_card_open(seedkeeper_card_t *c, const char *pin, char *err,
   secure_memzero(copy, sizeof(copy));
   c->logged_in = 0;
 
-  /* No session reuse across PIN entry: the user must detach the
-   * card to work the touchscreen, so any SC session from the
-   * identification step is necessarily dead by now (attempting it
-   * just burns an APDU timeout).  Always do a fresh bring-up +
-   * identify + login below with the already-typed PIN; the
-   * fingerprint pin guarantees it is the identified card. */
+  /* One presentation per operation: PIN first, then a fresh
+   * bring-up + identify + login below, all while the card is held.
+   * No earlier identification (standalone or otherwise) is reused
+   * across presentations -- the user must detach the card to work
+   * the touchscreen, so any earlier SC session is dead by now. */
   c->card_identified = 0;
 
   if (card_wait_for_card(c, err, err_cap) != 0)
@@ -368,8 +368,8 @@ int seedkeeper_card_relogin(seedkeeper_card_t *c, char *err, size_t err_cap) {
   seedkeeper_init(&c->sk,
                    SK_TRANSPORT,
                    &c->nfc);
-  /* The link dropped, so the secure channel is gone: re-identify
-   * (the fingerprint must still match) before the PIN goes out. */
+  /* The link dropped, so the secure channel is gone: fresh
+   * bring-up, re-identify and login before the PIN goes out. */
   return card_open_full(c, err, err_cap);
 }
 
@@ -634,13 +634,35 @@ static void show_pin_input(void) {
   if (pin_input.keyboard)
     lv_keyboard_set_mode(pin_input.keyboard, LV_KEYBOARD_MODE_NUMBER);
   ui_text_input_show(&pin_input);
+
+  /* Identification is opt-in (SeedKeeper > Identify Card) and no
+   * longer runs automatically before the PIN: recommend it on the
+   * PIN screen until some card has been identified this runtime. */
+  if (sk_screen) {
+    if (!pin_hint) {
+      pin_hint = lv_label_create(sk_screen);
+      lv_label_set_long_mode(pin_hint, LV_LABEL_LONG_WRAP);
+      lv_obj_set_width(pin_hint, LV_PCT(85));
+      lv_obj_align(pin_hint, LV_ALIGN_TOP_MID, 0, 190);
+      theme_apply_label(pin_hint, false);
+      lv_obj_set_style_text_font(pin_hint, theme_font_small(), 0);
+    }
+    if (card.card_identified || seen_card_count > 0) {
+      lv_obj_add_flag(pin_hint, LV_OBJ_FLAG_HIDDEN);
+    } else {
+      lv_label_set_text(
+          pin_hint,
+          "Tip: SeedKeeper > Identify Card shows the card words to "
+          "check before entering the PIN.");
+      lv_obj_clear_flag(pin_hint, LV_OBJ_FLAG_HIDDEN);
+    }
+  }
 }
 
 /* Ask for the PIN again: shows the PIN field and makes the next entry
- * run the full card-open step.  Flows call this after a PIN error or when
- * the user comes back from a later screen.  The identified card is
- * kept; the login re-checks its fingerprint on the secure channel
- * before the PIN is sent. */
+ * run the full card-open step in one fresh presentation.  Flows call
+ * this after a PIN error or when the user comes back from a later
+ * screen. */
 void seedkeeper_page_show_pin(void) {
   defer_card_open = false;
   seedkeeper_page_hide_error();
@@ -684,35 +706,12 @@ static void card_words(const uint8_t fp[32], char w1[32], size_t w1_cap,
 
 /* --- identification dialog --------------------------------------------- */
 
-static void (*identify_confirmed_cb)(void) = NULL;
-
-static void identify_ack_cb(void *user_data) {
+/* Standalone identification only (SeedKeeper > Identify Card).
+ * Operations no longer identify before the PIN: they run PIN-first
+ * in a single presentation (see seedkeeper_card_open). */
+static void identify_only_ack_cb(void *user_data) {
   (void)user_data;
-  void (*cb)(void) = identify_confirmed_cb;
-  identify_confirmed_cb = NULL;
-  if (!card.card_identified) {
-    return;
-  }
-  if (cb) {
-    cb();
-    return;
-  }
-  defer_card_open = false;
-  show_pin_input();
-}
-
-void seedkeeper_page_identify_then(void (*confirmed_cb)(void)) {
-  identify_confirmed_cb = confirmed_cb;
-  if (card.card_identified) {
-    /* Already identified this page-life: re-show the words. */
-    done_identify(NULL);
-    return;
-  }
-  /* No link-loss retry for identify: it already stakes a full wait,
-   * and the relogin retry would stake another and run a PIN login
-   * with no PIN entered yet. */
-  seedkeeper_page_run("Preparing NFC...", step_identify, false,
-                      done_identify, NULL);
+  finish_return();
 }
 
 static void pin_ready_cb(lv_event_t *e) {
@@ -730,9 +729,8 @@ static void pin_ready_cb(lv_event_t *e) {
 
   if (defer_card_open) {
     /* Keep the PIN for the login that the flow will run when it is ready
-     * to write; the card is not touched here.  Identification happens
-     * right before the write (see step_write / seedkeeper_card_run):
-     * the flow confirms the card words, then the PIN goes out. */
+     * to write; the card is not touched here.  The write's relogin
+     * identifies and verifies the PIN in its one presentation. */
     memset(card.pin, 0, sizeof(card.pin));
     memcpy(card.pin, pin_text, len + 1);
     done_open(NULL);
@@ -756,23 +754,16 @@ static int step_identify(seedkeeper_card_t *c, void *ctx, char *err,
   return seedkeeper_card_identify(c, err, err_cap);
 }
 
-/* Runs on the UI thread once identification succeeded: show the
- * card words and ask for confirmation before any PIN field.  A
- * card already seen this runtime skips the dialog entirely --
- * the user confirmed it once; re-identification still bounds the
- * login to that exact card via the fingerprint pin. */
-static void done_identify(void *ctx) {
+/* Runs on the UI thread once standalone identification succeeded:
+ * always show the words -- showing them is the point of the entry --
+ * and return to the hub afterwards.  No PIN is involved. */
+static void done_identify_only(void *ctx) {
   (void)ctx;
   char w1[32], w2[32], hex[17], text[256];
   static const char hexd[] = "0123456789abcdef";
 
   if (!card.card_identified) {
-    seedkeeper_page_error("Card identification failed", NULL);
-    return;
-  }
-  if (!card.card_is_new) {
-    seedkeeper_page_log("kern-nexus seedkeeper: known card, skipping words\n");
-    identify_ack_cb(NULL);
+    seedkeeper_page_error("Card identification failed", retry_last_step);
     return;
   }
   card_words(card.card_fp, w1, sizeof(w1), w2, sizeof(w2));
@@ -783,11 +774,10 @@ static void done_identify(void *ctx) {
   hex[16] = '\0';
   snprintf(text, sizeof(text),
            "%s\n\n%s  %s\nCard %s\n\n"
-           "Check the words match the card in your hand before "
-           "entering its PIN.",
+           "Check the words match the card in your hand.",
            card.card_is_new ? "NEW CARD" : "Card", w1, w2, hex);
-  dialog_show_acknowledge("SeedKeeper", text, "Use this card",
-                          identify_ack_cb, NULL,
+  dialog_show_acknowledge("SeedKeeper", text, "Done",
+                          identify_only_ack_cb, NULL,
                           DIALOG_STYLE_FULLSCREEN);
 }
 
@@ -818,7 +808,8 @@ static void back_cb(lv_event_t *e) {
   finish_return();
 }
 
-static void page_create_inner(bool deferred, const char *title,
+static void page_create_inner(bool deferred, bool identify_only,
+                              const char *title,
                               void (*return_cb)(void),
                               void (*opened_cb)(void)) {
   session_cleanup_register(seedkeeper_page_destroy);
@@ -836,6 +827,7 @@ static void page_create_inner(bool deferred, const char *title,
   last_step = NULL;
   last_done = NULL;
   last_ctx = NULL;
+  pin_hint = NULL;
   work_error[0] = '\0';
 
   sk_screen = theme_create_page_container(lv_screen_active());
@@ -844,29 +836,39 @@ static void page_create_inner(bool deferred, const char *title,
   theme_create_page_title(sk_screen, title ? title : "SeedKeeper");
   ui_create_back_button(sk_screen, back_cb);
 
-  if (deferred) {
-    /* Deferred flows (backup): collect the PIN first, identify the
-     * card right before the write. */
-    show_pin_input();
-  } else {
-    /* Identify first: tap the card, check the words, then the PIN
-     * field appears.  No PIN is typed before the card is known. */
+  if (identify_only) {
+    /* Standalone identification (SeedKeeper > Identify Card): no
+     * PIN field; the words dialog returns to the hub. */
     seedkeeper_page_run("Preparing NFC...", step_identify,
-                        false, done_identify, NULL);
+                        false, done_identify_only, NULL);
+  } else {
+    /* PIN first, card second, in one presentation: the touchscreen
+     * is on the same face as the NFC coil, so any flow that makes
+     * the user release the card mid-operation (words dialog, then
+     * PIN typing, then a second tap) compounds RF failures.  The
+     * optional pre-check lives in Identify Card, recommended from
+     * the PIN screen until a card was identified this runtime. */
+    show_pin_input();
   }
 }
 
 void seedkeeper_page_create(lv_obj_t *parent, const char *title,
                             void (*return_cb)(void), void (*opened_cb)(void)) {
   (void)parent;
-  page_create_inner(false, title, return_cb, opened_cb);
+  page_create_inner(false, false, title, return_cb, opened_cb);
 }
 
 void seedkeeper_page_create_deferred(lv_obj_t *parent, const char *title,
                                      void (*return_cb)(void),
                                      void (*opened_cb)(void)) {
   (void)parent;
-  page_create_inner(true, title, return_cb, opened_cb);
+  page_create_inner(true, false, title, return_cb, opened_cb);
+}
+
+void seedkeeper_page_create_identify(lv_obj_t *parent, const char *title,
+                                     void (*return_cb)(void)) {
+  (void)parent;
+  page_create_inner(false, true, title, return_cb, NULL);
 }
 
 void seedkeeper_page_set_cleanup(void (*cleanup)(void)) {
@@ -907,6 +909,7 @@ void seedkeeper_page_destroy(void) {
     lv_obj_del(sk_screen);
     sk_screen = NULL;
   }
+  pin_hint = NULL;
   kern_nfc_close(&card.nfc);
   memset(&card, 0, sizeof(card));
   secure_memzero(pin_text, sizeof(pin_text));
