@@ -37,8 +37,8 @@ static device_verify_result_t result;
 /* Weak platform hooks: defined by components/nexus5/platform/. */
 extern int device_verify_measure(device_verify_result_t *out)
     __attribute__((weak));
-extern void device_verify_words(const uint8_t sha[32], char w1[32],
-                                char w2[32], char short_id[9])
+extern void device_verify_words4(const uint8_t sha[32], char w1[32],
+                                 char w2[32], char w3[32], char w4[32])
     __attribute__((weak));
 
 static void measure_work(void) {
@@ -67,13 +67,23 @@ static void heading(const char *msg, lv_color_t color) {
  * value to compare stands out without losing the header. */
 static void words_heading(const char *name, const uint8_t sha[32],
                           int present) {
-  char w1[32] = "", w2[32] = "", short_id[9] = "--------";
-  char buf[192];
+  char w1[32] = "", w2[32] = "", w3[32] = "", w4[32] = "";
+  char short_id[9] = "--------";
+  char buf[224];
   lv_obj_t *label;
 
-  if (present && device_verify_words)
-    device_verify_words(sha, w1, w2, short_id);
-  snprintf(buf, sizeof(buf), "%s: #00FF00 %s %s#", name, w1, w2);
+  if (present) {
+    static const char HEX[] = "0123456789abcdef";
+    for (int i = 0; i < 4; i++) {
+      short_id[2 * i] = HEX[sha[i] >> 4];
+      short_id[2 * i + 1] = HEX[sha[i] & 0xF];
+    }
+    short_id[8] = '\0';
+    if (device_verify_words4)
+      device_verify_words4(sha, w1, w2, w3, w4);
+  }
+  snprintf(buf, sizeof(buf), "%s: #00FF00 %s %s %s %s#", name, w1, w2,
+           w3, w4);
   label = text(buf, false);
   lv_label_set_recolor(label, true);
   lv_obj_set_style_text_font(label, theme_font_medium(), 0);
@@ -176,10 +186,6 @@ static void render(void) {
        : result.unlocked == 0 ? "Bootloader: locked"
                               : "Bootloader lock: unknown",
        true);
-  hash_row("SBL1", result.sbl1_sha, !sha_is_zero(result.sbl1_sha));
-  hash_row("TZ", result.tz_sha, !sha_is_zero(result.tz_sha));
-  hash_row("RPM", result.rpm_sha, !sha_is_zero(result.rpm_sha));
-  hash_row("SDI", result.sdi_sha, !sha_is_zero(result.sdi_sha));
   hash_row("GPT (primary)", result.gpt_sha,
            !sha_is_zero(result.gpt_sha));
   hash_row("Recovery (logical)", result.recovery_logical_sha,
