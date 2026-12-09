@@ -76,6 +76,8 @@ static void format_fingerprint(void) {
              "Power off?\n\n"
              "Device Fingerprint:\n"
              "unavailable\n\n"
+             "Note: on Nexus 5, power-off first reboots to wipe "
+             "memory, then powers off.\n"
              "#808080 Details: Security > Analyze Device State#");
     if (s_msg_label)
       lv_label_set_text(s_msg_label, text);
@@ -92,6 +94,8 @@ static void format_fingerprint(void) {
            "Power off?\n\n"
            "Device Fingerprint:\n"
            "#00FF00 %s %s %s %s#\n\n"
+           "Note: on Nexus 5, power-off first reboots to wipe "
+           "memory, then powers off.\n"
            "#808080 Details: Security > Analyze Device State#",
            g1, g2, g3, g4);
   if (s_msg_label)
@@ -205,10 +209,14 @@ void ui_power_off_show_confirm(void *user_data) {
             ? "Power off?\n\n"
               "Device Fingerprint:\n"
               "aaaaaaaa aaaaaaaa aaaaaaaa aaaaaaaa\n\n"
+              "Note: on Nexus 5, power-off first reboots to wipe "
+              "memory, then powers off.\n"
               "#808080 Details: Security > Analyze Device State#"
             : "Unload key and reboot?\n\n"
               "Device Fingerprint:\n"
               "aaaaaaaa aaaaaaaa aaaaaaaa aaaaaaaa\n\n"
+              "Note: on Nexus 5, power-off first reboots to wipe "
+              "memory, then powers off.\n"
               "#808080 Details: Security > Analyze Device State#";
   /* Reuse the standard confirm dialog; the message label is updated
    * in place once the light fingerprint lands. */

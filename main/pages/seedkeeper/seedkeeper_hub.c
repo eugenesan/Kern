@@ -498,7 +498,7 @@ void seedkeeper_hub_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
   if (!hub_menu)
     return;
 
-  ui_menu_add_entry(hub_menu, "List Secrets", menu_list_cb);
+  ui_menu_add_entry(hub_menu, "List/Delete Secrets", menu_list_cb);
   ui_menu_add_entry(hub_menu, "Card Info", menu_info_cb);
   ui_menu_add_entry(hub_menu, "Free Space", menu_space_cb);
   ui_menu_show(hub_menu);

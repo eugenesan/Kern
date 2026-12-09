@@ -84,7 +84,10 @@ void seedkeeper_page_log(const char *fmt, ...) {
 }
 
 void seedkeeper_page_describe_status(uint16_t sw, char *buf, size_t cap) {
-  if (sw == 0) {
+  if (sw == 0 || sw == 0x9000) {
+    /* 0x9000 here means the last APDU succeeded but a later step
+     * failed without a card status (e.g. link lost mid-operation):
+     * never present that as "Success". */
     snprintf(buf, cap, "Card communication failed");
     return;
   }
@@ -281,6 +284,27 @@ int seedkeeper_card_open(seedkeeper_card_t *c, const char *pin, char *err,
   memcpy(c->pin, copy, len + 1);
   secure_memzero(copy, sizeof(copy));
   c->logged_in = 0;
+
+  /* Fast path: card already identified on this page-life and the
+   * link is still up -- reuse the session instead of a second full
+   * bring-up + SC handshake (which doubled RF time and made card
+   * loss mid-flow likely).  card_login re-pins the fingerprint, so
+   * the SC must still reproduce it before VERIFY_PIN is sent; a
+   * dead link surfaces as a login failure and the caller's retry
+   * (relogin) re-identifies from scratch. */
+  if (c->card_identified && c->sk.secure_ready)
+    return card_login(c, err, err_cap);
+  if (c->card_identified && c->sk.selected) {
+    /* Identified but SC dropped: still bound to the fingerprint. */
+    int rc = card_login(c, err, err_cap);
+    if (rc == 0)
+      return 0;
+    /* Fall through to full re-identify below only on link loss;
+     * a wrong PIN must not re-poll (would burn PIN attempts/time). */
+    if (c->sk.last_sw != 0 && c->sk.last_sw != 0x6E00 &&
+        c->sk.last_sw != 0x6D00)
+      return rc;
+  }
 
   if (c->nfc.fd < 0 && kern_nfc_open(&c->nfc) != 0) {
     snprintf(err, err_cap, "NFC device unavailable");
