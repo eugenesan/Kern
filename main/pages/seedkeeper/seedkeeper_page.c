@@ -107,6 +107,16 @@ static int nfc_reactivate(void *ctx) {
   return kern_nfc_bring_up((kern_nfc_t *)ctx);
 }
 
+static int nfc_cancelled(void *ctx) {
+  (void)ctx;
+  return cancel_requested ? 1 : 0;
+}
+
+#define SK_TRANSPORT                                                          \
+  ((kern_seedkeeper_transport_t){.transmit = nfc_transmit,                    \
+                                 .reactivate = nfc_reactivate,                \
+                                 .cancelled = nfc_cancelled})
+
 /* Runtime seen-set of card authentikey fingerprints.  Cards are
  * trusted, so this never blocks a login; it only drives the
  * words/NEW display.  Volatile on purpose: the set dies with the
@@ -252,8 +262,7 @@ int seedkeeper_card_identify(seedkeeper_card_t *c, char *err,
   }
   seedkeeper_page_log("kern-nexus seedkeeper: tag active\n");
   seedkeeper_init(&c->sk,
-                   (kern_seedkeeper_transport_t){.transmit = nfc_transmit,
-                                                 .reactivate = nfc_reactivate},
+                   SK_TRANSPORT,
                    &c->nfc);
   return card_identify(c, err, err_cap);
 }
@@ -321,8 +330,7 @@ int seedkeeper_card_open(seedkeeper_card_t *c, const char *pin, char *err,
   }
   seedkeeper_page_log("kern-nexus seedkeeper: tag active\n");
   seedkeeper_init(&c->sk,
-                   (kern_seedkeeper_transport_t){.transmit = nfc_transmit,
-                                                 .reactivate = nfc_reactivate},
+                   SK_TRANSPORT,
                    &c->nfc);
   return card_open_full(c, err, err_cap);
 }
@@ -342,8 +350,7 @@ int seedkeeper_card_relogin(seedkeeper_card_t *c, char *err, size_t err_cap) {
     return -1;
   }
   seedkeeper_init(&c->sk,
-                   (kern_seedkeeper_transport_t){.transmit = nfc_transmit,
-                                                 .reactivate = nfc_reactivate},
+                   SK_TRANSPORT,
                    &c->nfc);
   /* The link dropped, so the secure channel is gone: re-identify
    * (the fingerprint must still match) before the PIN goes out. */
