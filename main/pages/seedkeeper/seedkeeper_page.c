@@ -174,8 +174,14 @@ static void card_remember(const uint8_t fp[32]) {
 
 /* Brings the applet up, reads status, refuses plaintext cards,
  * establishes the secure channel and records the authentikey
- * fingerprint.  No PIN is involved.  Runs on the worker task. */
-static int card_identify(seedkeeper_card_t *c, char *err, size_t err_cap) {
+ * fingerprint.  No PIN is involved.  With `remember`, the
+ * fingerprint also enters the runtime seen-set (standalone Identify
+ * Card only): login-internal identifications must not mark the card
+ * "seen", or the PIN-screen tip and the NEW flag would be consumed
+ * by an login the user never consciously identified.
+ * Runs on the worker task. */
+static int card_identify(seedkeeper_card_t *c, char *err, size_t err_cap,
+                         int remember) {
   kern_seedkeeper_card_status_t status;
   uint8_t fp[32];
 
@@ -217,8 +223,9 @@ static int card_identify(seedkeeper_card_t *c, char *err, size_t err_cap) {
     snprintf(err, err_cap, "Could not read card identity");
     return -1;
   }
-  c->card_is_new = !card_seen_before(fp);
-  card_remember(fp);
+  c->card_is_new = remember && !card_seen_before(fp);
+  if (remember)
+    card_remember(fp);
   memcpy(c->card_fp, fp, sizeof(c->card_fp));
   c->card_identified = 1;
   {
@@ -287,7 +294,7 @@ static int card_wait_for_card(seedkeeper_card_t *c, char *err,
 /* Full open for callers that have no identification step: identify,
  * then verify the PIN just entered. */
 static int card_open_full(seedkeeper_card_t *c, char *err, size_t err_cap) {
-  if (card_identify(c, err, err_cap) != 0)
+  if (card_identify(c, err, err_cap, 0) != 0)
     return -1;
   return card_login(c, err, err_cap);
 }
@@ -306,7 +313,7 @@ int seedkeeper_card_identify(seedkeeper_card_t *c, char *err,
   seedkeeper_init(&c->sk,
                    SK_TRANSPORT,
                    &c->nfc);
-  return card_identify(c, err, err_cap);
+  return card_identify(c, err, err_cap, 1);
 }
 
 int seedkeeper_card_login(seedkeeper_card_t *c, char *err, size_t err_cap) {

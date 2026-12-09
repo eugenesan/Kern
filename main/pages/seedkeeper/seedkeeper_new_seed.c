@@ -180,10 +180,16 @@ static int step_generate(seedkeeper_card_t *c, void *ctx, char *err,
       snprintf(err, err_cap, "Device randomness unavailable");
       return -1;
     }
+    /* Subtype 0 (raw): the temp secret is plain [size|bytes] entropy
+     * that we convert to a mnemonic host-side.  Subtype BIP39 made
+     * the applet derive the 512-bit seed on-card (PBKDF2, ~seconds):
+     * the response routinely died B2 after the card had already
+     * stored the secret pair, orphaning both secrets per attempt
+     * (host never learned the id to delete). */
     rc = seedkeeper_generate_random_secret(
         &c->sk, SEED_BYTES, RAW_LABEL, SEEDKEEPER_EXPORT_PLAINTEXT_ALLOWED,
-        SEEDKEEPER_TYPE_MASTERSEED, SEEDKEEPER_SUBTYPE_BIP39,
-        device_entropy, sizeof(device_entropy), 1, &id, fingerprint);
+        SEEDKEEPER_TYPE_MASTERSEED, 0x00, device_entropy,
+        sizeof(device_entropy), 1, &id, fingerprint);
     secure_memzero(device_entropy, sizeof(device_entropy));
   }
   if (rc != 0) {
