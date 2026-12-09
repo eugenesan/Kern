@@ -392,17 +392,23 @@ int seedkeeper_card_run(seedkeeper_card_t *c, seedkeeper_op_fn op, void *ctx,
   rc = op(c, ctx, err, err_cap);
   if (rc == 0)
     return 0;
-  /* A card status word is final; only a lost link is worth retrying.  A
-   * card that answers "class not supported" is a card that came back to
-   * the field without the applet selected -- the command went to the card
-   * manager -- so that is a lost session too. */
+  /* A card status word is final; only a lost session is worth
+   * retrying.  That covers a lost link (last_sw==0), a card that
+   * came back without the applet selected (6E00/6D00: the command
+   * went to the card manager), and PIN-required answers (9C06 /
+   * 6982): the applet drops its PIN-verified state whenever the
+   * session resets, so a secured command can legitimately meet
+   * "PIN required" mid-operation (observed on export after list).
+   * All three recover the same way: relogin re-verifies the PIN
+   * (the page still holds it) and the operation reruns.  Without
+   * the 9C06 case, an error-panel Retry just re-asked the export
+   * on the unverified session and failed identically forever. */
   if (!retry_on_link_loss ||
-      (c->sk.last_sw != 0 && c->sk.last_sw != 0x6E00 && c->sk.last_sw != 0x6D00))
+      (c->sk.last_sw != 0 && c->sk.last_sw != 0x6E00 &&
+       c->sk.last_sw != 0x6D00 && c->sk.last_sw != 0x9C06 &&
+       c->sk.last_sw != 0x6982))
     return rc;
-  /* Cancelled: do not resurrect the operation via relogin -- the
-   * NFC-layer cancel flag is one-shot (bring_up honors and clears
-   * it), so without this guard the retry polls a full 30 s window
-   * with the UI stuck on "Cancelling...". */
+  /* Cancelled: do not resurrect the operation via relogin. */
   if (cancel_requested)
     return rc;
   if (seedkeeper_card_relogin(c, err, err_cap) != 0)
