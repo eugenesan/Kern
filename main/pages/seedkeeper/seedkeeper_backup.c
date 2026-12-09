@@ -52,6 +52,11 @@ static void label_ready_cb(lv_event_t *e) {
     snprintf(secret_label, sizeof(secret_label), "%s", fingerprint_label);
   ui_secure_clear_textarea(label_input.textarea);
   ui_text_input_hide(&label_input);
+  /* Hide the fingerprint hint with the field, or it stays drawn
+   * over the result/error screens on this page (same overlap class
+   * as the PIN hint). */
+  if (label_hint)
+    lv_obj_add_flag(label_hint, LV_OBJ_FLAG_HIDDEN);
   passphrase_page_create(lv_screen_active(), return_from_passphrase_cb,
                           passphrase_ready_cb);
   passphrase_page_show();
