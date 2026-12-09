@@ -10,14 +10,12 @@
  * saved entropy is not verified back) and return a seed the attacker
  * knows.  Cards are trusted by policy (design §11); this is not a
  * defense against a malicious card.  The device turns the exported
- * bytes into a 24-word BIP-39 mnemonic.  The card keeps a BIP-39
- * Masterseed of that mnemonic, so "Load Mnemonic -> From SeedKeeper"
- * finds the same wallet again.
+ * bytes into a 24-word BIP-39 mnemonic and loads it in RAM only,
+ * like the dice/manual/camera generators: the wallet is lost on
+ * power-off unless the user backs it up with "Back Up ->
+ * To SeedKeeper".  Nothing further is stored on the card.
  *
- * A generated seed carries no passphrase: the card's Masterseed is derived
- * from the entropy alone, and the device loads exactly what the card
- * stores.  A wallet that needs a passphrase is created elsewhere and copied
- * to the card with "Back Up -> To SeedKeeper".
+ * A generated seed carries no passphrase.
  */
 
 #include "seedkeeper_new_seed.h"
@@ -37,9 +35,6 @@
 
 #define SEED_BYTES 32 /* 256 bits of entropy -> 24 words */
 #define RAW_LABEL "kern-entropy"
-/* Imported BIP39 secrets are labelled kern-<entropy[0..1] hex> so
- * successive New Seed wallets stay distinguishable in Load/List
- * (a bare "kern" duplicated per successful generation). */
 #define MAX_WORDS 24
 
 static char *new_mnemonic = NULL;
@@ -204,17 +199,14 @@ static void temp_cleanup(seedkeeper_card_t *c) {
   }
 }
 
-/* Runs on the worker task.  Generates the entropy on the card, exports it,
- * and stores the BIP-39 Masterseed back on the card. */
+/* Runs on the worker task.  Generates the entropy on the card,
+ * exports it, deletes the temp secret, and leaves the mnemonic in
+ * RAM for the words/key-confirmation screens. */
 static int step_generate(seedkeeper_card_t *c, void *ctx, char *err,
                          size_t err_cap) {
   uint8_t secret[128];
   size_t secret_len = sizeof(secret);
-  uint8_t seed[64];
-  uint8_t payload[256];
-  size_t payload_len = 0;
   uint16_t id = 0;
-  uint16_t bip39_id = 0;
   uint8_t fingerprint[SEEDKEEPER_FINGERPRINT_SIZE];
   size_t entropy_len = 0;
   int rc;
@@ -306,38 +298,11 @@ static int step_generate(seedkeeper_card_t *c, void *ctx, char *err,
     return -1;
   }
 
-  /* The card keeps the BIP-39 Masterseed, so the same wallet can be
-   * loaded from the card later.  It carries no passphrase: the entropy
-   * alone is the secret. */
-  if (kern_bip39_mnemonic_to_seed512(new_mnemonic, NULL, seed,
-                                      sizeof(seed)) != WALLY_OK) {
-    snprintf(err, err_cap, "Could not derive the seed");
-    memset(seed, 0, sizeof(seed));
-    return -1;
-  }
-  rc = seedkeeper_pack_bip39(seed, sizeof(seed), new_entropy, SEED_BYTES, "",
-                             payload, sizeof(payload), &payload_len);
-  memset(seed, 0, sizeof(seed));
-  if (rc != 0) {
-    snprintf(err, err_cap, "Could not pack the secret");
-    return -1;
-  }
-  {
-    char bip39_label[16];
+  /* Deliberately no seed derivation or import back to the card:
+   * the wallet lives in RAM only (lost on power-off), exactly like
+   * the dice/manual/camera generators.  Storing it is the explicit
+   * act of Back Up -> To SeedKeeper. */
 
-    snprintf(bip39_label, sizeof(bip39_label), "kern-%02x%02x",
-             new_entropy[0], new_entropy[1]);
-    rc = seedkeeper_import_secret(&c->sk, SEEDKEEPER_TYPE_MASTERSEED,
-                                  SEEDKEEPER_SUBTYPE_BIP39, bip39_label,
-                                  payload, payload_len, &bip39_id,
-                                  fingerprint);
-  }
-  memset(payload, 0, sizeof(payload));
-  if (rc != 0) {
-    seedkeeper_page_describe_status(c->sk.last_sw, err, err_cap);
-    return -1;
-  }
-  seedkeeper_page_log("kern-nexus seedkeeper: stored bip39 secret\n");
 
   memset(new_entropy, 0, sizeof(new_entropy));
   return 0;

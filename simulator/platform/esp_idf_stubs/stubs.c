@@ -13,6 +13,7 @@
 #include "sim_nvs.h"
 #include "driver/ppa.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -149,6 +150,38 @@ uint32_t esp_random(void) {
 esp_reset_reason_t esp_reset_reason(void) { return ESP_RST_POWERON; }
 
 void esp_fill_random(void *buf, size_t len) {
+    /* Prefer the hardware RNG: on the Nexus 5 bare kernel the CRNG
+     * behind /dev/urandom is not reliably seeded (known hammerhead
+     * issue), while msm_rng registers from boot (CONFIG_HW_RANDOM_MSM=y;
+     * devtmpfs exposes it as /dev/hwrng, other kernels as
+     * /dev/hw_random).  Fall back to /dev/urandom where no hardware
+     * RNG exists (host simulator). */
+    static const char *const hw_paths[] = {"/dev/hw_random", "/dev/hwrng"};
+
+    for (size_t i = 0; i < sizeof(hw_paths) / sizeof(hw_paths[0]); i++) {
+        int fd = open(hw_paths[i], O_RDONLY);
+        uint8_t *p = (uint8_t *)buf;
+        size_t left = len;
+        int ok = fd >= 0;
+
+        while (ok && left > 0) {
+            ssize_t n = read(fd, p, left);
+            if (n < 0) {
+                if (errno == EINTR)
+                    continue;
+                ok = 0;
+            } else if (n == 0) {
+                ok = 0;
+            } else {
+                p += (size_t)n;
+                left -= (size_t)n;
+            }
+        }
+        if (fd >= 0)
+            close(fd);
+        if (ok)
+            return;
+    }
     urandom_read_or_die(buf, len);
 }
 
