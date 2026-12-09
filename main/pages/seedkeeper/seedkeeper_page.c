@@ -139,6 +139,10 @@ static int card_identify(seedkeeper_card_t *c, char *err, size_t err_cap) {
   kern_seedkeeper_card_status_t status;
   uint8_t fp[32];
 
+  if (cancel_requested) {
+    snprintf(err, err_cap, "Cancelled");
+    return -1;
+  }
   c->card_identified = 0;
   c->card_is_new = 0;
   memset(c->card_fp, 0, sizeof(c->card_fp));

@@ -23,7 +23,6 @@
 
 typedef enum {
   OP_LIST,
-  OP_DELETE,
   OP_INFO,
   OP_SPACE,
 } op_kind_t;
@@ -52,6 +51,7 @@ static uint16_t pending_delete_id = 0;
 
 static void op_opened(void);
 static void hub_page_return_cb(void);
+static void confirm_delete_cb(bool confirmed, void *user_data);
 static void show_secret_menu(void);
 static void show_rows(const char *title, void (*back)(void));
 static void destroy_rows(void);
@@ -118,6 +118,13 @@ static void destroy_rows(void) {
   }
 }
 
+/* Index of the secret whose properties are shown, or -1.  When set,
+ * the properties page ends with a Delete Secret entry that opens
+ * the delete confirmation (unified list/delete flow). */
+static int props_index = -1;
+
+static void props_delete_cb(void);
+
 /* A page of read-only rows, in the same shape as any other menu. */
 static void show_rows(const char *title, void (*back)(void)) {
   destroy_rows();
@@ -130,7 +137,10 @@ static void show_rows(const char *title, void (*back)(void)) {
   for (size_t i = 0; i < MAX_ROWS; i++) {
     if (!rows_text[i][0])
       break;
-    ui_menu_add_entry(rows_menu, rows_text[i], noop_cb);
+    if (i == 8 && props_index >= 0)
+      ui_menu_add_entry(rows_menu, rows_text[i], props_delete_cb);
+    else
+      ui_menu_add_entry(rows_menu, rows_text[i], noop_cb);
   }
   ui_menu_show(rows_menu);
 }
@@ -232,7 +242,7 @@ static void show_secret_menu(void) {
       return;
     secret_menu = ui_menu_create(
         secret_menu_screen,
-        current_op == OP_DELETE ? "Delete Secret" : "Secrets",
+        "Secrets",
         secret_menu_back_cb);
     if (!secret_menu) {
       lv_obj_del(secret_menu_screen);
@@ -257,6 +267,7 @@ static void show_secret_menu(void) {
 /* --- viewing a secret --------------------------------------------------- */
 
 static void rows_back_to_list(void) {
+  props_index = -1;
   destroy_rows();
   show_secret_menu();
 }
@@ -285,10 +296,34 @@ static void show_secret_properties(size_t index) {
   snprintf(rows_text[6], sizeof(rows_text[6]), "secure exports  %u",
            h->export_nbsecure);
   snprintf(rows_text[7], sizeof(rows_text[7]), "fingerprint  %s", fingerprint);
+  snprintf(rows_text[8], sizeof(rows_text[8]), "Delete Secret");
 
+  props_index = (int)index;
   if (secret_menu)
     ui_menu_hide(secret_menu);
   show_rows("Secret", rows_back_to_list);
+}
+
+static void props_delete_cb(void) {
+  char text[256];
+  char fingerprint[2 * SEEDKEEPER_FINGERPRINT_SIZE + 1];
+  size_t n = 0;
+  const kern_seedkeeper_header_t *h;
+
+  if (props_index < 0 || (size_t)props_index >= header_count)
+    return;
+  h = &headers[props_index];
+  pending_delete_id = h->id;
+  for (size_t i = 0; i < SEEDKEEPER_FINGERPRINT_SIZE; i++)
+    n += (size_t)snprintf(fingerprint + n, sizeof(fingerprint) - n, "%02x",
+                          h->fingerprint[i]);
+  snprintf(text, sizeof(text),
+           "Delete secret %04x?\n\n%s\n%s\n\nThis cannot be undone.",
+           h->id,
+           (h->label_valid && h->label[0]) ? h->label : "(no label)",
+           fingerprint);
+  dialog_show_danger_confirm(text, confirm_delete_cb, &pending_delete_id,
+                             DIALOG_STYLE_OVERLAY);
 }
 
 /* --- deleting a secret -------------------------------------------------- */
@@ -296,28 +331,17 @@ static void show_secret_properties(size_t index) {
 static void confirm_delete_cb(bool confirmed, void *user_data) {
   (void)user_data;
   if (!confirmed)
-    return;
+    return; /* back to the properties page underneath */
+  destroy_rows();
+  props_index = -1;
   destroy_secret_menu();
   seedkeeper_page_run("Deleting...", step_delete, true, done_delete,
                        &pending_delete_id);
 }
 
 static void choose_secret(size_t index) {
-  char text[128];
-
   if (index >= header_count)
     return;
-  if (current_op == OP_DELETE) {
-    pending_delete_id = headers[index].id;
-    if (secret_menu)
-      ui_menu_hide(secret_menu);
-    snprintf(text, sizeof(text),
-             "Delete the secret %04x?\n\nThis cannot be undone.",
-             pending_delete_id);
-    dialog_show_danger_confirm(text, confirm_delete_cb, &pending_delete_id,
-                               DIALOG_STYLE_OVERLAY);
-    return;
-  }
   show_secret_properties(index);
 }
 
@@ -336,6 +360,7 @@ static void done_list(void *ctx) {
 }
 
 static void rows_back_to_hub(void) {
+  props_index = -1;
   destroy_rows();
   hub_page_return_cb();
 }
@@ -393,9 +418,6 @@ static void start_op(op_kind_t op) {
   case OP_LIST:
     title = "Card Secrets";
     break;
-  case OP_DELETE:
-    title = "Delete Secret";
-    break;
   case OP_INFO:
     title = "Card Info";
     break;
@@ -423,10 +445,6 @@ static void op_opened(void) {
     step = step_list;
     done = done_list;
     break;
-  case OP_DELETE:
-    step = step_list;
-    done = done_list;
-    break;
   case OP_INFO:
     step = step_info;
     done = done_info;
@@ -440,7 +458,6 @@ static void op_opened(void) {
 }
 
 static void menu_list_cb(void) { start_op(OP_LIST); }
-static void menu_delete_cb(void) { start_op(OP_DELETE); }
 static void menu_info_cb(void) { start_op(OP_INFO); }
 static void menu_space_cb(void) { start_op(OP_SPACE); }
 
@@ -482,7 +499,6 @@ void seedkeeper_hub_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
     return;
 
   ui_menu_add_entry(hub_menu, "List Secrets", menu_list_cb);
-  ui_menu_add_entry(hub_menu, "Delete Secret", menu_delete_cb);
   ui_menu_add_entry(hub_menu, "Card Info", menu_info_cb);
   ui_menu_add_entry(hub_menu, "Free Space", menu_space_cb);
   ui_menu_show(hub_menu);
