@@ -68,7 +68,18 @@ void theme_init(void) {
   font_medium = *medium.text;
   font_medium.fallback = medium.icon;
 
-  theme_font_pair_t large = font_pair_for_size(48);
+  /* Large = next baked size above this board's medium, so the
+   * enlargement ratio holds on small panels too (fixed 48px would
+   * dwarf a 320px-wide display). */
+  static const uint16_t baked_sizes[] = {16, 22, 24, 28, 30, 32, 34, 40, 48};
+  uint16_t large_px = 48;
+  for (size_t i = 0; i < sizeof(baked_sizes) / sizeof(baked_sizes[0]); i++) {
+    if (baked_sizes[i] > policy.medium_px) {
+      large_px = baked_sizes[i];
+      break;
+    }
+  }
+  theme_font_pair_t large = font_pair_for_size(large_px);
   font_large = *large.text;
   font_large.fallback = large.icon;
 

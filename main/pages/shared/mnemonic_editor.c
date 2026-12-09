@@ -615,8 +615,8 @@ static void create_ui(void) {
 
   lv_obj_t *title = lv_label_create(s.header_container);
   lv_label_set_text(title, "Mnemonic");
-  lv_obj_set_style_text_font(title, theme_font_small(), 0);
-  lv_obj_set_style_text_color(title, primary_color(), 0);
+  lv_obj_set_style_text_font(title, theme_font_large(), 0);
+  lv_obj_set_style_text_color(title, accent_color(), 0);
 
   s.fingerprint_label = lv_label_create(s.header_container);
   lv_label_set_text(s.fingerprint_label, "");
