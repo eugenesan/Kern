@@ -741,6 +741,11 @@ static void pin_ready_cb(lv_event_t *e) {
   memcpy(pin_text, text, len + 1);
   ui_secure_clear_textarea(pin_input.textarea);
   ui_text_input_hide(&pin_input);
+  /* The hint lives below the textarea; hide it with the PIN field
+   * or it stays drawn over whatever the flow shows next on this
+   * screen (backup result text overlapped it visibly). */
+  if (pin_hint)
+    lv_obj_add_flag(pin_hint, LV_OBJ_FLAG_HIDDEN);
 
   if (defer_card_open) {
     /* Keep the PIN for the login that the flow will run when it is ready
