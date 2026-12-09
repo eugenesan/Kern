@@ -150,7 +150,7 @@ static void rebuild_menu(void) {
   }
   ui_menu_add_entry(security_menu, "Session Timeout", show_timeout_page);
   ui_menu_add_entry(security_menu, "Secure Boot", secure_boot_cb);
-  ui_menu_add_entry(security_menu, "Verify Device State", device_verify_cb);
+  ui_menu_add_entry(security_menu, "Analyze Device State", device_verify_cb);
 }
 
 // ── Public lifecycle ──

@@ -1,5 +1,5 @@
 /*
- * Verify Device State page: measures the flashed partitions (aboot,
+ * Analyze Device State page: measures the flashed partitions (aboot,
  * boot, recovery, cache, misc) and the kern file manifest on a
  * worker task, then shows per-partition words, short ids and full
  * hashes for comparison against expected values.
@@ -138,12 +138,16 @@ static void fingerprint_block(const uint8_t sha[32], int present) {
 static void render(void) {
   lv_obj_clean(body);
 
-  /* Guidance first, in green, header-sized: what to do with the
-   * values below. */
+  /* Guidance first, in green, header-sized.  On the flashed
+   * install this page is diagnostic only -- a match proves
+   * nothing (swapped firmware shows your note).  The trusted
+   * check is this same page run from a host-booted RAM image
+   * (fastboot boot), comparing against your note. */
   {
-    lv_obj_t *label = text("Compare the Device Fingerprint with "
-                           "your note or the published release value. "
-                           "Mismatch: do not enter a PIN.",
+    lv_obj_t *label = text("Diagnostic only: a match here proves "
+                           "nothing. Trusted check: boot this image "
+                           "from your computer (fastboot boot) and "
+                           "compare. Mismatch: do not enter a PIN.",
                            false);
     lv_obj_set_style_text_font(label, theme_font_medium(), 0);
     lv_obj_set_style_text_color(label, good_color(), 0);
@@ -172,6 +176,12 @@ static void render(void) {
        : result.unlocked == 0 ? "Bootloader: locked"
                               : "Bootloader lock: unknown",
        true);
+  hash_row("SBL1", result.sbl1_sha, !sha_is_zero(result.sbl1_sha));
+  hash_row("TZ", result.tz_sha, !sha_is_zero(result.tz_sha));
+  hash_row("RPM", result.rpm_sha, !sha_is_zero(result.rpm_sha));
+  hash_row("SDI", result.sdi_sha, !sha_is_zero(result.sdi_sha));
+  hash_row("GPT (primary)", result.gpt_sha,
+           !sha_is_zero(result.gpt_sha));
   hash_row("Recovery (logical)", result.recovery_logical_sha,
            !sha_is_zero(result.recovery_logical_sha));
   hash_row("Boot (logical)", result.boot_logical_sha,
@@ -226,7 +236,7 @@ void device_verify_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
 
   screen = theme_create_page_container(parent);
   ui_create_back_button(screen, back_cb);
-  theme_create_page_title(screen, "Verify Device State");
+  theme_create_page_title(screen, "Analyze Device State");
 
   int32_t top_h = theme_corner_button_height() + theme_default_padding();
   body = theme_create_page_container(screen);
@@ -241,7 +251,7 @@ void device_verify_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
   lv_obj_set_scrollbar_mode(body, LV_SCROLLBAR_MODE_AUTO);
 
   text("Measuring...", true);
-  progress = dialog_show_progress("Verify Device State",
+  progress = dialog_show_progress("Analyze Device State",
                                    "Hashing partitions...\nDo not disturb",
                                    DIALOG_STYLE_FULLSCREEN);
   done = false;

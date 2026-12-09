@@ -1,4 +1,4 @@
-// Verify Device State page - hashes the flashed partitions with the
+// Analyze Device State page - hashes the flashed partitions with the
 // words/short ids the user compares against expected values.
 
 #ifndef DEVICE_VERIFY_PAGE_H

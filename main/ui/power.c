@@ -21,7 +21,7 @@
  * hashes, kern file manifest, manifest, source, lock) and the
  * whole-device fingerprint -- words + full hash -- plus the
  * recovery and kern-files values are written into the dialog text
- * for the user to note down; next boot's Verify Device State run
+ * for the user to note down; next boot's Analyze Device State run
  * (or a light check against the note) compares.  The dialog is
  * created with a placeholder of identical shape so the box and
  * buttons never move.  Tapping Yes first joins the worker via
@@ -52,6 +52,9 @@ extern int device_verify_light_fingerprint(uint8_t global_sha[32],
 extern void device_verify_words(const uint8_t sha[32], char w1[32],
                                 char w2[32], char short_id[9])
     __attribute__((weak));
+extern void device_verify_words4(const uint8_t sha[32], char w1[32],
+                                 char w2[32], char w3[32], char w4[32])
+    __attribute__((weak));
 
 static void measure_work(void) {
   memset(s_global_sha, 0, sizeof(s_global_sha));
@@ -66,27 +69,29 @@ static void measure_work(void) {
 
 static void format_fingerprint(void) {
   char text[384];
-  char g1[32] = "", g2[32] = "", gid[9] = "--------";
+  char g1[32] = "", g2[32] = "", g3[32] = "", g4[32] = "";
 
-  if (s_measure_rc != 0 || !device_verify_words) {
+  if (s_measure_rc != 0 || !device_verify_words4) {
     snprintf(text, sizeof(text),
              "Power off?\n\n"
              "Device Fingerprint: unavailable\n\n"
              "Full details: Settings > Security > "
-             "Verify Device State");
+             "Analyze Device State");
     if (s_msg_label)
       lv_label_set_text(s_msg_label, text);
     return;
   }
-  device_verify_words(s_global_sha, g1, g2, gid);
-  /* Words in green.  Confirm labels have recolor enabled, and
-   * #00FF00 is the theme green (COLOR_GREEN). */
+  device_verify_words4(s_global_sha, g1, g2, g3, g4);
+  /* Four words (~44 bits, independent slices) in green.  Confirm
+   * labels have recolor enabled; #00FF00 is the theme green.  A
+   * runtime match proves nothing -- the trusted check is the
+   * RAM-booted Analyze run (design §11). */
   snprintf(text, sizeof(text),
            "Power off?\n\n"
-           "Device Fingerprint: #00FF00 %s %s#\n\n"
+           "Device Fingerprint: #00FF00 %s %s %s %s#\n\n"
            "Full details: Settings > Security > "
-           "Verify Device State",
-           g1, g2);
+           "Analyze Device State",
+           g1, g2, g3, g4);
   if (s_msg_label)
     lv_label_set_text(s_msg_label, text);
 }
@@ -197,13 +202,13 @@ void ui_power_off_show_confirm(void *user_data) {
    * real words arrive. */
   msg = bsp_pmic_can_power_off()
             ? "Power off?\n\n"
-              "Device Fingerprint: -- --\n\n"
+              "Device Fingerprint: -- -- -- --\n\n"
               "Full details: Settings > Security > "
-              "Verify Device State"
+              "Analyze Device State"
             : "Unload key and reboot?\n\n"
-              "Device Fingerprint: -- --\n\n"
+              "Device Fingerprint: -- -- -- --\n\n"
               "Full details: Settings > Security > "
-              "Verify Device State";
+              "Analyze Device State";
   /* Reuse the standard confirm dialog; the message label is updated
    * in place once the light fingerprint lands. */
   dialog_show_confirm_ex(msg, power_confirmed_cb, NULL,
