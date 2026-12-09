@@ -45,10 +45,12 @@ static lv_timer_t *poll_timer = NULL;
 static volatile bool work_done = false;
 static bool working = false;
 static volatile bool cancel_requested = false;
-/* Set by the worker when it is about to poll for a card again (link
- * loss fallthrough / relogin): the poll timer flips the progress
- * text to "Tap the card..." so the user knows to hold the card. */
-static volatile bool need_tap = false;
+/* Progress phases set by the worker, applied by the 100 ms poll
+ * timer: 1 = preparing (field starting), 2 = tap (field polling,
+ * card may be presented), 3 = detected (tag activated; the SC
+ * handshake still needs the card held for ~1 s, and without this
+ * cue users lift the card the moment it is found). */
+static volatile int progress_phase = 0;
 static lv_obj_t *progress_label = NULL;
 
 /* The step that is running, kept so that Retry can run it again. */
@@ -109,7 +111,12 @@ static int nfc_transmit(void *ctx, const uint8_t *apdu, size_t apdu_len,
 }
 
 static int nfc_reactivate(void *ctx) {
-  return kern_nfc_bring_up((kern_nfc_t *)ctx);
+  int rc;
+  progress_phase = 1;
+  rc = kern_nfc_bring_up((kern_nfc_t *)ctx);
+  if (rc == 0)
+    progress_phase = 3;
+  return rc;
 }
 
 static int nfc_cancelled(void *ctx) {
@@ -247,16 +254,18 @@ static int card_login(seedkeeper_card_t *c, char *err, size_t err_cap) {
  * krux's prepare() pattern. */
 static int card_wait_for_card(seedkeeper_card_t *c, char *err,
                               size_t err_cap) {
+  progress_phase = 1;
   if (kern_nfc_prepare(&c->nfc) != 0) {
     snprintf(err, err_cap, "NFC device unavailable");
     return -1;
   }
-  need_tap = true;
+  progress_phase = 2;
   if (kern_nfc_wait_card(&c->nfc) != 0) {
     seedkeeper_page_log("kern-nexus seedkeeper: no tag\n");
     snprintf(err, err_cap, "No card found");
     return -1;
   }
+  progress_phase = 3;
   return 0;
 }
 
@@ -395,7 +404,7 @@ static void back_cb(lv_event_t *e);
 static void show_progress(const char *title, const char *text) {
   hide_progress();
   progress_label = NULL;
-  need_tap = false;
+  progress_phase = 0;
   progress_dialog =
       dialog_show_progress_ex(title, text, DIALOG_STYLE_OVERLAY, &progress_label);
   if (!progress_dialog)
@@ -539,9 +548,12 @@ static void card_work(void) {
 static void poll_cb(lv_timer_t *timer) {
   (void)timer;
   if (!work_done) {
-    if (need_tap && progress_label) {
-      lv_label_set_text(progress_label, "Tap the card and hold it...");
-      need_tap = false;
+    if (progress_phase && progress_label) {
+      const char *text = progress_phase == 1   ? "Preparing NFC..."
+                         : progress_phase == 2 ? "Tap the card and hold it..."
+                                               : "Card detected - keep holding...";
+      lv_label_set_text(progress_label, text);
+      progress_phase = 0;
     }
     return;
   }
