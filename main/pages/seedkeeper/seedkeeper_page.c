@@ -111,9 +111,19 @@ static int nfc_transmit(void *ctx, const uint8_t *apdu, size_t apdu_len,
 }
 
 static int nfc_reactivate(void *ctx) {
+  /* Short bounded wait (one poll window): reactivate runs inside
+   * SC-init retries, and a full 30 s stake per attempt stacked the
+   * tap dialog into minutes.  The phase cues keep the user tapping
+   * through the handshake retries. */
+  kern_nfc_t *nfc = (kern_nfc_t *)ctx;
   int rc;
+
   progress_phase = 1;
-  rc = kern_nfc_bring_up((kern_nfc_t *)ctx);
+  rc = kern_nfc_prepare(nfc);
+  if (rc == 0) {
+    progress_phase = 2;
+    rc = kern_nfc_wait_card_ms(nfc, 8000);
+  }
   if (rc == 0)
     progress_phase = 3;
   return rc;
@@ -694,7 +704,10 @@ void seedkeeper_page_identify_then(void (*confirmed_cb)(void)) {
     done_identify(NULL);
     return;
   }
-  seedkeeper_page_run("Preparing NFC...", step_identify, true,
+  /* No link-loss retry for identify: it already stakes a full wait,
+   * and the relogin retry would stake another and run a PIN login
+   * with no PIN entered yet. */
+  seedkeeper_page_run("Preparing NFC...", step_identify, false,
                       done_identify, NULL);
 }
 
@@ -835,7 +848,7 @@ static void page_create_inner(bool deferred, const char *title,
     /* Identify first: tap the card, check the words, then the PIN
      * field appears.  No PIN is typed before the card is known. */
     seedkeeper_page_run("Preparing NFC...", step_identify,
-                        true, done_identify, NULL);
+                        false, done_identify, NULL);
   }
 }
 
