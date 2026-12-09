@@ -576,9 +576,12 @@ static void poll_cb(lv_timer_t *timer) {
   (void)timer;
   if (!work_done) {
     if (progress_phase && progress_label) {
-      const char *text = progress_phase == 1   ? "Preparing NFC..."
-                         : progress_phase == 2 ? "Tap the card and hold it..."
-                                               : "Card detected - keep holding...";
+      const char *text =
+          progress_phase == 1
+              ? "Preparing NFC..."
+          : progress_phase == 2
+              ? "Tap the card, hold ~3 cm from the back..."
+              : "Card detected - keep holding...";
       lv_label_set_text(progress_label, text);
       progress_phase = 0;
     }
