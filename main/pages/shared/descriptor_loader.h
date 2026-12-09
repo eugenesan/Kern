@@ -61,12 +61,14 @@ void descriptor_loader_show_loaded_menu(const char *session_id,
 
 /**
  * Show a source selection menu for loading descriptors.
- * Presents QR / Flash / SD Card options.
+ * Presents QR / Flash options (SD entries are hidden on Nexus 5:
+ * no SD slot; sd_cb is retained for upstream signature parity and
+ * currently unused).
  *
  * @param parent   Parent LVGL object for the menu
  * @param qr_cb    Called when "From QR Code" is selected
  * @param flash_cb Called when "From Flash" is selected
- * @param sd_cb    Called when "From SD Card" is selected
+ * @param sd_cb    Unused on this port (kept for signature parity)
  * @param back_cb  Called when user dismisses the menu
  */
 void descriptor_loader_show_source_menu(lv_obj_t *parent, void (*qr_cb)(void),
