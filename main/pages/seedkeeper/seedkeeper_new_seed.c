@@ -2,7 +2,8 @@
  * New seed from a SeedKeeper card.
  *
  * INS A3 asks the card to generate the secret from its RNG plus 32
- * bytes of device randomness supplied here (save_entropy=1).  The
+ * bytes of device randomness supplied here (save_entropy off, so no
+ * separate entropy secret is stored; A3 still hashes it in).  The
  * mixing happens on the card: an honest card that honors the device
  * entropy makes the result unknowable to a fake-card attacker, but a
  * backdoored card can ignore the supplied entropy entirely (the
@@ -41,6 +42,17 @@
 
 static char *new_mnemonic = NULL;
 static uint8_t new_entropy[SEED_BYTES];
+
+/* Temp-secret orphan cleanup across attempts in one page life: a
+ * generate/export response lost to a B2 timeout still leaves the
+ * secret(s) stored on the card, and the host never learns the id.
+ * The first attempt snapshots the maximum id present; later
+ * attempts delete temp-labelled secrets above that floor.  Secrets
+ * predating this page life (including a user's own kern-entropy
+ * backup) are never touched. */
+static uint16_t temp_floor_id = 0;
+static int temp_floor_valid = 0;
+static kern_seedkeeper_header_t temp_hdrs[64];
 static void (*return_callback)(void) = NULL;
 static void (*success_callback)(void) = NULL;
 
@@ -156,6 +168,37 @@ static void words_show(void) {
 
 /* --- the card work ------------------------------------------------------ */
 
+static int is_temp_header(const kern_seedkeeper_header_t *h) {
+  if (!h->label_valid)
+    return 0;
+  if (strcmp(h->label, RAW_LABEL) == 0)
+    return 1;
+  return h->type == 0x80 && strcmp(h->label, "entropy") == 0;
+}
+
+/* Best-effort: list the card, snapshot the id floor on first use,
+ * then delete temp-labelled secrets above it (orphans of failed
+ * attempts earlier in this page life). */
+static void temp_cleanup(seedkeeper_card_t *c) {
+  size_t n = sizeof(temp_hdrs) / sizeof(temp_hdrs[0]);
+  uint16_t max_id = 0;
+
+  if (seedkeeper_list_headers(&c->sk, temp_hdrs, &n) != 0)
+    return;
+  for (size_t i = 0; i < n; i++)
+    if (temp_hdrs[i].id > max_id)
+      max_id = temp_hdrs[i].id;
+  if (!temp_floor_valid) {
+    temp_floor_id = max_id;
+    temp_floor_valid = 1;
+    return;
+  }
+  for (size_t i = 0; i < n; i++) {
+    if (temp_hdrs[i].id > temp_floor_id && is_temp_header(&temp_hdrs[i]))
+      (void)seedkeeper_reset_secret(&c->sk, temp_hdrs[i].id);
+  }
+}
+
 /* Runs on the worker task.  Generates the entropy on the card, exports it,
  * and stores the BIP-39 Masterseed back on the card. */
 static int step_generate(seedkeeper_card_t *c, void *ctx, char *err,
@@ -173,6 +216,10 @@ static int step_generate(seedkeeper_card_t *c, void *ctx, char *err,
 
   (void)ctx;
 
+  /* Remove temp orphans from earlier failed attempts in this page
+   * life before generating another pair. */
+  temp_cleanup(c);
+
   {
     uint8_t device_entropy[SEED_BYTES];
     if (crypto_random_bytes(device_entropy, sizeof(device_entropy)) !=
@@ -185,11 +232,14 @@ static int step_generate(seedkeeper_card_t *c, void *ctx, char *err,
      * the applet derive the 512-bit seed on-card (PBKDF2, ~seconds):
      * the response routinely died B2 after the card had already
      * stored the secret pair, orphaning both secrets per attempt
-     * (host never learned the id to delete). */
+     * (host never learned the id to delete).  save_entropy off for
+     * the same reason: no companion entropy secret is stored (one
+     * less on-card write inside the timed exchange); A3 still
+     * hashes the supplied device entropy into the secret. */
     rc = seedkeeper_generate_random_secret(
         &c->sk, SEED_BYTES, RAW_LABEL, SEEDKEEPER_EXPORT_PLAINTEXT_ALLOWED,
         SEEDKEEPER_TYPE_MASTERSEED, 0x00, device_entropy,
-        sizeof(device_entropy), 1, &id, fingerprint);
+        sizeof(device_entropy), 0, &id, fingerprint);
     secure_memzero(device_entropy, sizeof(device_entropy));
   }
   if (rc != 0) {
@@ -224,11 +274,11 @@ static int step_generate(seedkeeper_card_t *c, void *ctx, char *err,
     return -1;
   }
 
-  /* save_entropy=1 also leaves the applet's entropy companion on the
-   * card (type 0x80, label "entropy", id assigned right after the raw
-   * secret): remove it so each New attempt does not orphan a pair.
-   * Best effort -- the raw secret is already gone and the entropy is
-   * in RAM, so a cleanup failure must not fail the flow. */
+  /* An entropy companion (type 0x80, label "entropy", id right after
+   * the raw secret) may still have been stored by this attempt on
+   * applets that ignore the save flag: remove it if present.  Best
+   * effort -- the raw secret is already gone and the entropy is in
+   * RAM, so a cleanup failure must not fail the flow. */
   {
     kern_seedkeeper_header_t hdrs[16];
     size_t n = 16;
@@ -321,6 +371,8 @@ void seedkeeper_new_seed_page_create(lv_obj_t *parent, void (*return_cb)(void),
 
   SECURE_FREE_STRING(new_mnemonic);
   memset(new_entropy, 0, sizeof(new_entropy));
+  temp_floor_valid = 0;
+  temp_floor_id = 0;
 
   seedkeeper_page_create(lv_screen_active(), "New Seed", card_return_cb,
                           card_opened);
