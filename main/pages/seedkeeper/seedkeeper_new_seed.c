@@ -1,12 +1,17 @@
 /*
  * New seed from a SeedKeeper card.
  *
- * Entropy is mixed on the card: INS A3 generates the secret from the
- * card's RNG plus 32 bytes of device randomness supplied here, so a
- * fake or backdoored card cannot dictate a seed the attacker knows.
- * The device turns the exported bytes into a 24-word BIP-39 mnemonic.
- * The card keeps a BIP-39 Masterseed of that mnemonic, so "Load
- * Mnemonic -> From SeedKeeper" finds the same wallet again.
+ * INS A3 asks the card to generate the secret from its RNG plus 32
+ * bytes of device randomness supplied here (save_entropy=1).  The
+ * mixing happens on the card: an honest card that honors the device
+ * entropy makes the result unknowable to a fake-card attacker, but a
+ * backdoored card can ignore the supplied entropy entirely (the
+ * saved entropy is not verified back) and return a seed the attacker
+ * knows.  Cards are trusted by policy (design §11); this is not a
+ * defense against a malicious card.  The device turns the exported
+ * bytes into a 24-word BIP-39 mnemonic.  The card keeps a BIP-39
+ * Masterseed of that mnemonic, so "Load Mnemonic -> From SeedKeeper"
+ * finds the same wallet again.
  *
  * A generated seed carries no passphrase: the card's Masterseed is derived
  * from the entropy alone, and the device loads exactly what the card

@@ -368,10 +368,13 @@ static bool unified_script_code(const struct wally_psbt_input *inp,
   return true;
 }
 
-/* Find the leaf script whose TapLeaf hash is leaf_hash.  BIP371 leaf
- * scripts carry their version byte (0xC0 for tapscript); strip it so
- * the sighash's TapLeaf hashing (which prepends the version itself)
- * matches, and reject other versions rather than mis-hashing them. */
+/* Find the leaf script whose TapLeaf hash is leaf_hash.  The pinned
+ * libwally already strips the BIP371 trailing leaf-version byte at
+ * parse time (pull_taproot_leaf_script) and stores the bare script;
+ * the version lives in the control block (the map key), whose low
+ * byte with the parity bit masked must be 0xC0 for tapscript.
+ * ush_tapleaf_hash prepends the version itself, so hash the bare
+ * script as stored. */
 static const uint8_t *unified_leaf_script(const struct wally_psbt_input *inp,
                                           const uint8_t leaf_hash[32],
                                           size_t *len) {
@@ -380,14 +383,8 @@ static const uint8_t *unified_leaf_script(const struct wally_psbt_input *inp,
     const uint8_t *script = item->value;
     size_t script_len = item->value_len;
     uint8_t hash[32];
-    if (script_len > 1 && script[0] == 0xC0) {
-      script++;
-      script_len--;
-    } else if (script_len > 1 && (script[0] & 0x80) == 0 &&
-               (script[0] & 1) == 0 && script[0] >= 0x02 &&
-               script[0] < 0xC0) {
-      continue; /* unknown leaf version: not 0xC0 tapscript */
-    }
+    if (!item->key_len || (item->key[0] & 0xFE) != 0xC0)
+      continue; /* not a tapscript leaf */
     ush_tapleaf_hash(script, script_len, hash);
     if (memcmp(hash, leaf_hash, sizeof(hash)) == 0) {
       *len = script_len;

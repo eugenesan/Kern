@@ -18,10 +18,13 @@
 #include "esp_hmac.h"
 #include "esp_random.h"
 #include "sim_nvs.h"
+#include <errno.h>
+#include <fcntl.h>
 #include <mbedtls/md.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 /* Per-block keys (KEY4 for NVS encryption, KEY5 for PIN/words).
  * A single shared slot let KEY4 provisioning overwrite the KEY5
@@ -38,35 +41,76 @@ static void hmac_key_path(int slot, char *buf, size_t n) {
     snprintf(buf, n, "%s/efuse_hmac_key%d.key", sim_nvs_get_data_dir(), slot);
 }
 
-static void hmac_key_save(int slot) {
-  char path[512];
+/* Persist a key slot atomically: write tmp, fsync, rename.  A power
+ * cut mid-write must never leave a truncated key file behind --
+ * reloading a truncated file would silently regenerate the key and
+ * lock out the PIN. */
+static int hmac_key_save(int slot) {
+  char path[512], tmp[512];
+  int fd;
+  ssize_t w;
+
   hmac_key_path(slot, path, sizeof(path));
-  FILE *f = fopen(path, "wb");
-  if (!f)
-    return;
-  fwrite(s_hmac_keys[slot], 1, 32, f);
-  fclose(f);
+  snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+  fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  if (fd < 0)
+    return -1;
+  w = write(fd, s_hmac_keys[slot], 32);
+  if (w != 32 || fsync(fd) != 0) {
+    close(fd);
+    unlink(tmp);
+    return -1;
+  }
+  close(fd);
+  if (rename(tmp, path) != 0) {
+    unlink(tmp);
+    return -1;
+  }
   chmod(path, 0600);
+  return 0;
 }
 
 static const uint8_t *hmac_key(int slot) {
+  char path[512];
+  int fd;
+  ssize_t n;
+
   if (slot < 0 || slot >= SIM_HMAC_SLOTS)
     slot = EFUSE_BLK_KEY5;
   if (s_hmac_loaded[slot])
     return s_hmac_keys[slot];
-  s_hmac_loaded[slot] = true;
-  char path[512];
+
   hmac_key_path(slot, path, sizeof(path));
-  FILE *f = fopen(path, "rb");
-  if (f) {
-    if (fread(s_hmac_keys[slot], 1, 32, f) == 32) {
-      fclose(f);
+  fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd >= 0) {
+    n = read(fd, s_hmac_keys[slot], 32);
+    close(fd);
+    if (n == 32) {
+      s_hmac_loaded[slot] = true;
       return s_hmac_keys[slot];
     }
-    fclose(f);
+    /* Present but unreadable/short: fail closed.  Regenerating here
+     * would silently change the PIN salt and lock the user out. */
+    fprintf(stderr,
+            "[SIM] FATAL: HMAC key file %s corrupt (read %zd); "
+            "refusing to regenerate\n",
+            path, n);
+    abort();
   }
+  if (errno != ENOENT) {
+    fprintf(stderr,
+            "[SIM] FATAL: cannot open HMAC key file %s: %s\n", path,
+            strerror(errno));
+    abort();
+  }
+  /* Genuinely first use: generate and persist atomically. */
   esp_fill_random(s_hmac_keys[slot], 32);
-  hmac_key_save(slot);
+  if (hmac_key_save(slot) != 0) {
+    fprintf(stderr, "[SIM] FATAL: cannot persist HMAC key %s: %s\n",
+            path, strerror(errno));
+    abort();
+  }
+  s_hmac_loaded[slot] = true;
   return s_hmac_keys[slot];
 }
 
