@@ -156,8 +156,14 @@ void session_lock_dismiss(void) {
 
 static void session_expired_handler(void) {
   session_lock_now();
+#if !defined(KERN_DEV_FILES)
+  /* Dev builds never power off on session expiry: the operator
+   * drives the device over serial/USB, and a timed power-off
+   * mid-session wedges the test loop (device simply vanishes).
+   * Locking still happens; powering off stays manual. */
   if (bsp_pmic_can_power_off())
     bsp_pmic_power_off();
+#endif
 }
 
 static void screensaver_trigger_handler(void) {
