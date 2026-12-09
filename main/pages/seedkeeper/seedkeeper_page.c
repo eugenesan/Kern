@@ -305,25 +305,13 @@ int seedkeeper_card_open(seedkeeper_card_t *c, const char *pin, char *err,
   secure_memzero(copy, sizeof(copy));
   c->logged_in = 0;
 
-  /* Fast path: card already identified on this page-life -- reuse
-   * the session instead of a second full bring-up + SC handshake
-   * (which doubled RF time and made card loss mid-flow likely).
-   * card_login re-pins the fingerprint, so the SC must still
-   * reproduce it before VERIFY_PIN is sent.  On link loss (the
-   * common case: card put down to type the PIN) fall through to
-   * the full bring-up below with the already-typed PIN -- the
-   * user re-taps.  A wrong PIN (real card SW) returns at once and
-   * never re-polls. */
-  if (c->card_identified && c->sk.selected) {
-    int rc = card_login(c, err, err_cap);
-    if (rc == 0)
-      return 0;
-    if (c->sk.last_sw != 0 && c->sk.last_sw != 0x6E00 &&
-        c->sk.last_sw != 0x6D00)
-      return rc;
-    /* Link loss: fall through to full re-identify + login. */
-    c->card_identified = 0;
-  }
+  /* No session reuse across PIN entry: the user must detach the
+   * card to work the touchscreen, so any SC session from the
+   * identification step is necessarily dead by now (attempting it
+   * just burns an APDU timeout).  Always do a fresh bring-up +
+   * identify + login below with the already-typed PIN; the
+   * fingerprint pin guarantees it is the identified card. */
+  c->card_identified = 0;
 
   if (c->nfc.fd < 0 && kern_nfc_open(&c->nfc) != 0) {
     snprintf(err, err_cap, "NFC device unavailable");
@@ -722,7 +710,8 @@ static void pin_ready_cb(lv_event_t *e) {
     return;
   }
 
-  seedkeeper_page_run("Logging in...", step_open, false, done_open, NULL);
+  seedkeeper_page_run("Tap the card and hold it...", step_open, false,
+                      done_open, NULL);
 }
 
 /* Runs on the worker task. */
