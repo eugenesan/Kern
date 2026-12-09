@@ -336,15 +336,28 @@ void dialog_show_danger_confirm(const char *message,
 
 lv_obj_t *dialog_show_progress(const char *title, const char *message,
                                dialog_style_t style) {
+  return dialog_show_progress_ex(title, message, style, NULL);
+}
+
+lv_obj_t *dialog_show_progress_ex(const char *title, const char *message,
+                                  dialog_style_t style,
+                                  lv_obj_t **label_out) {
   lv_obj_t *root;
   lv_obj_t *dialog = create_dialog_container(style, &root);
+  lv_obj_t *label = NULL;
+
+  if (label_out)
+    *label_out = NULL;
 
   int32_t gap = theme_small_padding();
   int32_t msg_y = title ? add_dialog_title(dialog, title) + gap : gap / 2;
 
-  if (message)
-    lv_obj_align(make_message_label(dialog, message, 90), LV_ALIGN_TOP_MID, 0,
-                 msg_y);
+  if (message) {
+    label = make_message_label(dialog, message, 90);
+    lv_obj_align(label, LV_ALIGN_TOP_MID, 0, msg_y);
+    if (label_out)
+      *label_out = label;
+  }
 
   dialog_fit_overlay(dialog, style, message ? message : "", msg_y + gap / 2);
 

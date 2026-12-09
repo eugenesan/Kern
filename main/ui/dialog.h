@@ -64,4 +64,10 @@ void dialog_show_message(const char *title, const char *message);
 lv_obj_t *dialog_show_progress(const char *title, const char *message,
                                dialog_style_t style);
 
+/* dialog_show_progress variant that also returns the message label
+ * so callers can update the text in place (e.g. "tap the card"
+ * appearing mid-operation).  *label_out may be NULL. */
+lv_obj_t *dialog_show_progress_ex(const char *title, const char *message,
+                                  dialog_style_t style, lv_obj_t **label_out);
+
 #endif

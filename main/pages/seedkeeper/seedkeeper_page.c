@@ -45,6 +45,11 @@ static lv_timer_t *poll_timer = NULL;
 static volatile bool work_done = false;
 static bool working = false;
 static volatile bool cancel_requested = false;
+/* Set by the worker when it is about to poll for a card again (link
+ * loss fallthrough / relogin): the poll timer flips the progress
+ * text to "Tap the card..." so the user knows to hold the card. */
+static volatile bool need_tap = false;
+static lv_obj_t *progress_label = NULL;
 
 /* The step that is running, kept so that Retry can run it again. */
 static seedkeeper_op_fn last_step = NULL;
@@ -255,6 +260,7 @@ int seedkeeper_card_identify(seedkeeper_card_t *c, char *err,
     snprintf(err, err_cap, "NFC device unavailable");
     return -1;
   }
+  need_tap = true;
   if (kern_nfc_bring_up(&c->nfc) != 0) {
     seedkeeper_page_log("kern-nexus seedkeeper: no tag\n");
     snprintf(err, err_cap, "No card found");
@@ -323,6 +329,7 @@ int seedkeeper_card_open(seedkeeper_card_t *c, const char *pin, char *err,
     snprintf(err, err_cap, "NFC device unavailable");
     return -1;
   }
+  need_tap = true;
   if (kern_nfc_bring_up(&c->nfc) != 0) {
     seedkeeper_page_log("kern-nexus seedkeeper: no tag\n");
     snprintf(err, err_cap, "No card found");
@@ -345,6 +352,7 @@ int seedkeeper_card_relogin(seedkeeper_card_t *c, char *err, size_t err_cap) {
     snprintf(err, err_cap, "NFC device unavailable");
     return -1;
   }
+  need_tap = true;
   if (kern_nfc_bring_up(&c->nfc) != 0) {
     snprintf(err, err_cap, "No card found");
     return -1;
@@ -388,13 +396,17 @@ static void hide_progress(void) {
     lv_obj_del(progress_dialog);
     progress_dialog = NULL;
   }
+  progress_label = NULL;
 }
 
 static void back_cb(lv_event_t *e);
 
 static void show_progress(const char *title, const char *text) {
   hide_progress();
-  progress_dialog = dialog_show_progress(title, text, DIALOG_STYLE_OVERLAY);
+  progress_label = NULL;
+  need_tap = false;
+  progress_dialog =
+      dialog_show_progress_ex(title, text, DIALOG_STYLE_OVERLAY, &progress_label);
   if (!progress_dialog)
     return;
   /* The overlay hides the page's back arrow; give the user a way out of a
@@ -532,8 +544,13 @@ static void card_work(void) {
 
 static void poll_cb(lv_timer_t *timer) {
   (void)timer;
-  if (!work_done)
+  if (!work_done) {
+    if (need_tap && progress_label) {
+      lv_label_set_text(progress_label, "Tap the card and hold it...");
+      need_tap = false;
+    }
     return;
+  }
   worker_task_wait();
   if (poll_timer) {
     lv_timer_del(poll_timer);
