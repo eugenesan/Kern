@@ -196,9 +196,9 @@ static void done_import(void *ctx) {
   char text[160];
   (void)ctx;
   snprintf(text, sizeof(text),
-           "Saved on the card as secret %s.\n\nLoad it again with\nLoad Mnemonic "
-           "-> From SeedKeeper.",
-           stored_id);
+           "Saved on the card as secret %s (label: %s).\n\nLoad it again "
+           "with\nLoad Mnemonic -> From SeedKeeper.",
+           stored_id, secret_label);
   seedkeeper_page_hide_error();
   seedkeeper_page_text(text);
 }
