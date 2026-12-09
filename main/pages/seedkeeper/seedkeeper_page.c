@@ -384,6 +384,12 @@ int seedkeeper_card_run(seedkeeper_card_t *c, seedkeeper_op_fn op, void *ctx,
   if (!retry_on_link_loss ||
       (c->sk.last_sw != 0 && c->sk.last_sw != 0x6E00 && c->sk.last_sw != 0x6D00))
     return rc;
+  /* Cancelled: do not resurrect the operation via relogin -- the
+   * NFC-layer cancel flag is one-shot (bring_up honors and clears
+   * it), so without this guard the retry polls a full 30 s window
+   * with the UI stuck on "Cancelling...". */
+  if (cancel_requested)
+    return rc;
   if (seedkeeper_card_relogin(c, err, err_cap) != 0)
     return rc;
   return op(c, ctx, err, err_cap);
