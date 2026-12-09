@@ -59,8 +59,29 @@ void theme_init(void) {
   sz_slider_knob_pad = (sz_min_touch - sz_slider_height) / 2; // 35
 
   ui_font_policy_t policy = ui_font_policy_for_display(scr_w, scr_h);
-  theme_font_pair_t small = font_pair_for_size(policy.small_px);
-  theme_font_pair_t medium = font_pair_for_size(policy.medium_px);
+  uint16_t small_px = policy.small_px;
+  uint16_t medium_px = policy.medium_px;
+
+  /* Displays larger than every policy board (min_dim > 720, e.g.
+   * Nexus 5 at 1080) otherwise fall into the catch-all band while
+   * the min_dim-scaled controls keep growing, so text ends up
+   * proportionally far smaller than on the policy boards.  Bump one
+   * baked size up on such displays; policy boards are unaffected. */
+  {
+    static const uint16_t baked_sizes[] = {16, 22, 24, 28, 30, 32, 34, 40, 48};
+    if (scr_min_dim > 720) {
+      for (size_t i = 0; i + 1 < sizeof(baked_sizes) / sizeof(baked_sizes[0]);
+           i++) {
+        if (baked_sizes[i] == small_px)
+          small_px = baked_sizes[i + 1];
+        if (baked_sizes[i] == medium_px)
+          medium_px = baked_sizes[i + 1];
+      }
+    }
+  }
+
+  theme_font_pair_t small = font_pair_for_size(small_px);
+  theme_font_pair_t medium = font_pair_for_size(medium_px);
 
   font_small = *small.text;
   font_small.fallback = small.icon;
@@ -74,7 +95,7 @@ void theme_init(void) {
   static const uint16_t baked_sizes[] = {16, 22, 24, 28, 30, 32, 34, 40, 48};
   uint16_t large_px = 48;
   for (size_t i = 0; i < sizeof(baked_sizes) / sizeof(baked_sizes[0]); i++) {
-    if (baked_sizes[i] > policy.medium_px) {
+    if (baked_sizes[i] > medium_px) {
       large_px = baked_sizes[i];
       break;
     }
@@ -121,15 +142,17 @@ const lv_font_t *theme_font_medium(void) { return &font_medium; }
 const lv_font_t *theme_font_large(void) { return &font_large; }
 
 int32_t theme_keyboard_height(int32_t top_y, int min_rows) {
-  int32_t h = (scr_h - top_y) / 2;
-  int32_t max_h = scr_h / 2;
-  int32_t min_h = theme_button_height() * min_rows;
+  /* Rows of standard button height: key size follows the theme
+   * metrics (min_dim-scaled), not a fraction of screen height, so
+   * tall portrait panels don't get enormous keys and short
+   * landscape panels don't get squeezed.  Shrunk only when the
+   * rows would not fit below `top_y`. */
+  int32_t avail = scr_h - top_y;
+  int32_t desired = theme_button_height() * (min_rows > 0 ? min_rows : 1);
 
-  if (h > max_h)
-    h = max_h;
-  if (h < min_h)
-    h = min_h;
-  return h;
+  if (avail >= 0 && desired > avail)
+    desired = avail;
+  return desired;
 }
 
 int theme_screen_width(void) { return scr_w; }

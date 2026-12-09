@@ -28,11 +28,13 @@ const lv_font_t *theme_font_medium(void);
  * user must read accurately at arm's length: seed words, PIN tip. */
 const lv_font_t *theme_font_large(void);
 
-/* Keyboard height below a reserved header band at `top_y`: half the
- * remaining screen height (keys stay tappable, less framebuffer to
- * flush per keystroke), clamped to at most half the screen and at
- * least `min_rows` button heights.  Single source for every
- * keyboard surface so tall displays don't stretch keys. */
+/* Keyboard height for `min_rows` rows below a reserved header band
+ * at `top_y`: rows of standard button height (theme metrics, scaled
+ * by min_dim like every other control), shrunk only when they would
+ * not fit in the space below `top_y`.  Screen-fraction sizing made
+ * keys enormous on tall portrait panels and squeezed them on short
+ * landscape ones; row sizing keeps key height identical to buttons
+ * everywhere.  Single source for every keyboard surface. */
 int32_t theme_keyboard_height(int32_t top_y, int min_rows);
 
 // Screen dimensions (cached, never changes at runtime)

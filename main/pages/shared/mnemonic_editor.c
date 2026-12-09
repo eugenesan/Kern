@@ -27,8 +27,7 @@
 
 typedef enum {
   MODE_WORD_GRID,
-  MODE_KEYBOARD_INPUT,
-  MODE_WORD_SELECT
+  MODE_KEYBOARD_INPUT
 } editor_mode_t;
 
 static struct {
@@ -57,7 +56,6 @@ static struct {
   const char *filtered_words[BIP39_MAX_FILTERED_WORDS];
   int filtered_count;
   editor_mode_t current_mode;
-  char pending_word[16];
   bool is_new_mnemonic;
   /* The fingerprint costs a PBKDF2 run, so it is computed once per word change.
    * An empty string means no fingerprint (invalid checksum). */
@@ -72,14 +70,11 @@ static void show_keyboard_for_word(int index);
 static void keyboard_callback(char key);
 static void update_keyboard_state(void);
 static void filter_words_by_prefix(void);
-static void create_word_select_menu(void);
-static void word_selected_cb(void);
-static void back_to_keyboard_cb(void);
 static void word_clicked_cb(lv_event_t *e);
 static void back_btn_cb(lv_event_t *e);
 static void load_btn_cb(lv_event_t *e);
-static void show_word_confirmation(const char *word);
-static void word_confirmation_cb(bool confirmed, void *user_data);
+static void apply_edited_word(const char *word);
+static void suggestion_cb(const char *word);
 static void update_word_label(int index);
 static bool is_checksum_valid(void);
 static bool recalculate_last_word(void);
@@ -317,9 +312,20 @@ static void update_keyboard_state(void) {
   ui_keyboard_set_letters_enabled(s.keyboard, valid_letters);
   ui_keyboard_set_key_enabled(s.keyboard, UI_KB_KEY_BACKSPACE,
                               s.prefix_len > 0);
+  /* OK applies the word only when the prefix is unambiguous;
+   * otherwise the candidate strip below is the selection path. */
   ui_keyboard_set_ok_enabled(s.keyboard,
-                             s.prefix_len > 0 && match_count > 0 &&
-                                 match_count <= BIP39_MAX_FILTERED_WORDS);
+                             s.prefix_len > 0 && match_count == 1);
+
+  /* Live Electrum-style candidates: every match (tap applies it
+   * immediately).  Above the displayable cap, keep typing. */
+  filter_words_by_prefix();
+  if (s.prefix_len > 0 && match_count > 0 &&
+      match_count <= BIP39_MAX_FILTERED_WORDS)
+    ui_keyboard_set_suggestions(s.keyboard, s.filtered_words,
+                                s.filtered_count);
+  else
+    ui_keyboard_set_suggestions(s.keyboard, NULL, 0);
 }
 
 static void keyboard_back_btn_cb(lv_event_t *e) {
@@ -339,6 +345,7 @@ static void show_keyboard_for_word(int index) {
     return_to_word_grid();
     return;
   }
+  ui_keyboard_set_suggestion_cb(s.keyboard, suggestion_cb);
 
   s.keyboard_back_btn = ui_create_back_button(s.screen, keyboard_back_btn_cb);
 
@@ -346,67 +353,42 @@ static void show_keyboard_for_word(int index) {
   ui_keyboard_show(s.keyboard);
 }
 
-static void show_word_confirmation(const char *word) {
-  strncpy(s.pending_word, word, sizeof(s.pending_word) - 1);
-  s.pending_word[sizeof(s.pending_word) - 1] = '\0';
+/* A candidate tap (or OK on an unambiguous prefix) sets the word
+ * immediately and returns to the grid -- no confirmation dialog:
+ * the word stays visible/editable in the grid, which is the review
+ * surface. */
+static void apply_edited_word(const char *word) {
+  if (!word || s.editing_word_index < 0 ||
+      s.editing_word_index >= s.total_words)
+    return;
 
-  char msg[64];
-  snprintf(msg, sizeof(msg), "Word %d: %s", s.editing_word_index + 1, word);
+  snprintf(s.entered_words[s.editing_word_index], sizeof(s.entered_words[0]),
+           "%s", word);
+  s.fingerprint_cached = false;
+  update_word_label(s.editing_word_index);
 
-  dialog_show_confirm(msg, word_confirmation_cb, NULL, DIALOG_STYLE_OVERLAY);
-  secure_memzero(msg, sizeof(msg));
-}
-
-static void word_confirmation_cb(bool confirmed, void *user_data) {
-  (void)user_data;
-
-  if (confirmed) {
-    snprintf(s.entered_words[s.editing_word_index], sizeof(s.entered_words[0]),
-             "%s", s.pending_word);
-    secure_memzero(s.pending_word, sizeof(s.pending_word));
-    s.fingerprint_cached = false;
-    update_word_label(s.editing_word_index);
-
-    if (s.is_new_mnemonic) {
-      // Auto-update last word if a different word was edited
-      if (s.editing_word_index != s.total_words - 1) {
-        if (recalculate_last_word()) {
-          update_word_label(s.total_words - 1);
-        }
+  if (s.is_new_mnemonic) {
+    // Auto-update last word if a different word was edited
+    if (s.editing_word_index != s.total_words - 1) {
+      if (recalculate_last_word()) {
+        update_word_label(s.total_words - 1);
       }
-    } else {
-      update_checksum_ui();
     }
-
-    return_to_word_grid();
   } else {
-    secure_memzero(s.pending_word, sizeof(s.pending_word));
-    if (s.current_menu) {
-      ui_menu_destroy(s.current_menu);
-      s.current_menu = NULL;
-    }
-
-    if (s.keyboard) {
-      ui_keyboard_show(s.keyboard);
-      update_keyboard_state();
-    } else {
-      show_keyboard_for_word(s.editing_word_index);
-    }
+    update_checksum_ui();
   }
+
+  return_to_word_grid();
 }
+
+static void suggestion_cb(const char *word) { apply_edited_word(word); }
 
 static void keyboard_callback(char key) {
   if (key >= 'a' && key <= 'z') {
     if (s.prefix_len < BIP39_MAX_PREFIX_LEN) {
       s.current_prefix[s.prefix_len++] = key;
       s.current_prefix[s.prefix_len] = '\0';
-
-      filter_words_by_prefix();
-      if (s.filtered_count == 1) {
-        show_word_confirmation(s.filtered_words[0]);
-      } else {
-        update_keyboard_state();
-      }
+      update_keyboard_state();
     }
   } else if (key == UI_KB_BACKSPACE) {
     if (s.prefix_len > 0) {
@@ -415,60 +397,11 @@ static void keyboard_callback(char key) {
       update_keyboard_state();
     }
   } else if (key == UI_KB_OK) {
+    /* Enabled only on an unambiguous prefix (see
+     * update_keyboard_state). */
     filter_words_by_prefix();
-    if (s.filtered_count > 0)
-      create_word_select_menu();
-  }
-}
-
-static void create_word_select_menu(void) {
-  ui_keyboard_hide(s.keyboard);
-  s.current_mode = MODE_WORD_SELECT;
-  filter_words_by_prefix();
-
-  if (s.filtered_count == 0) {
-    ui_keyboard_show(s.keyboard);
-    s.current_mode = MODE_KEYBOARD_INPUT;
-    return;
-  }
-
-  char title[64];
-  snprintf(title, sizeof(title), "Select: %s...", s.current_prefix);
-
-  s.current_menu = ui_menu_create(s.screen, title, back_to_keyboard_cb);
-  if (!s.current_menu)
-    return;
-
-  for (int i = 0; i < s.filtered_count; i++) {
-    ui_menu_add_entry(s.current_menu, s.filtered_words[i], word_selected_cb);
-  }
-  ui_menu_show(s.current_menu);
-}
-
-static void word_selected_cb(void) {
-  if (!s.current_menu)
-    return;
-
-  int selected = ui_menu_get_selected(s.current_menu);
-  if (selected < 0 || selected >= s.filtered_count)
-    return;
-
-  const char *word = s.filtered_words[selected];
-  ui_menu_hide(s.current_menu);
-  show_word_confirmation(word);
-}
-
-static void back_to_keyboard_cb(void) {
-  if (s.current_menu) {
-    ui_menu_destroy(s.current_menu);
-    s.current_menu = NULL;
-  }
-  s.current_mode = MODE_KEYBOARD_INPUT;
-  if (s.keyboard) {
-    ui_keyboard_show(s.keyboard);
-    update_keyboard_state();
-  } else {
-    show_keyboard_for_word(s.editing_word_index);
+    if (s.filtered_count == 1)
+      apply_edited_word(s.filtered_words[0]);
   }
 }
 
@@ -558,7 +491,6 @@ static lv_obj_t *create_word_button(lv_obj_t *parent, int index, int height,
 }
 
 static void create_word_grid(void) {
-  bool two_columns = (s.total_words > 12);
   int screen_width = theme_screen_width();
   int screen_height = theme_screen_height();
   int margin_h = theme_small_padding();
@@ -578,30 +510,29 @@ static void create_word_grid(void) {
   lv_obj_set_style_radius(s.word_grid_container, 0, 0);
   lv_obj_clear_flag(s.word_grid_container, LV_OBJ_FLAG_SCROLLABLE);
 
-  if (two_columns) {
-    // Two columns with chess pattern coloring
-    int col_width = grid_width / 2;
-    int btn_height = grid_height / 12;
-    lv_obj_t *left_col =
-        create_column(s.word_grid_container, 0, col_width, grid_height);
-    lv_obj_t *right_col = create_column(s.word_grid_container, grid_width / 2,
-                                        col_width, grid_height);
+  /* Adaptive columns: wide/square/landscape panels fit 3 across
+   * for long mnemonics (words stay legible at medium font); narrow
+   * portrait keeps 2 across (1 for short phrases).  Column-major
+   * order (down, then across) preserves reading order. */
+  int cols;
+  if (s.total_words > 12)
+    cols = screen_width >= 700 ? 3 : 2;
+  else
+    cols = theme_is_landscape() ? 2 : 1;
 
-    for (int i = 0; i < s.total_words; i++) {
-      lv_obj_t *parent_col = (i < 12) ? left_col : right_col;
-      int col_idx = (i < 12) ? 0 : 1;
-      int row_idx = (i < 12) ? i : i - 12;
+  int rows = (s.total_words + cols - 1) / cols;
+  int col_width = grid_width / cols;
+  int btn_height = grid_height / rows;
+
+  for (int c = 0; c < cols; c++) {
+    lv_obj_t *col = create_column(s.word_grid_container, c * col_width,
+                                  col_width, grid_height);
+    for (int r = 0; r < rows; r++) {
+      int i = c * rows + r;
+      if (i >= s.total_words)
+        break;
       lv_color_t cell_bg =
-          ((col_idx + row_idx) % 2 == 0) ? bg_color() : panel_color();
-      create_word_button(parent_col, i, btn_height, cell_bg);
-    }
-  } else {
-    int btn_height = grid_height / s.total_words;
-    lv_obj_t *col =
-        create_column(s.word_grid_container, 0, grid_width, grid_height);
-
-    for (int i = 0; i < s.total_words; i++) {
-      lv_color_t cell_bg = (i % 2 == 0) ? bg_color() : panel_color();
+          ((c + r) % 2 == 0) ? bg_color() : panel_color();
       create_word_button(col, i, btn_height, cell_bg);
     }
   }

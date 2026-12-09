@@ -17,8 +17,7 @@
 
 typedef enum {
   MODE_WORD_COUNT_SELECT,
-  MODE_KEYBOARD_INPUT,
-  MODE_WORD_SELECT
+  MODE_KEYBOARD_INPUT
 } input_mode_t;
 
 #define MAX_MNEMONIC_LEN 256
@@ -40,21 +39,18 @@ static struct {
   const char *filtered_words[BIP39_MAX_FILTERED_WORDS];
   int filtered_count;
   input_mode_t current_mode;
-  char pending_word[16];
   bool checksum_filter_mode;
   bool word_count_preselected;
 } s;
 
-static void word_confirmation_cb(bool confirmed, void *user_data);
 static void create_word_count_menu(void);
 static void create_keyboard_input(void);
-static void create_word_select_menu(void);
 static void update_keyboard_state(void);
 static void filter_words_by_prefix(void);
 static void on_word_count_selected(int word_count);
 static void keyboard_callback(char key);
-static void word_selected_cb(void);
-static void back_to_keyboard_cb(void);
+static void apply_current_word(const char *word);
+static void suggestion_cb(const char *word);
 static void back_cb(void);
 static void finish_mnemonic(void);
 static void cleanup_ui(void);
@@ -86,53 +82,34 @@ static void cleanup_ui(void) {
   }
 }
 
-static void show_word_confirmation(const char *word) {
-  strncpy(s.pending_word, word, sizeof(s.pending_word) - 1);
-  s.pending_word[sizeof(s.pending_word) - 1] = '\0';
+/* A candidate tap (or OK on an unambiguous prefix) sets the word
+ * and advances immediately -- no confirmation dialog.  Mistaps are
+ * corrected with backspace (which steps back into the previous
+ * word) or by editing in the mnemonic editor after entry. */
+static void apply_current_word(const char *word) {
+  if (!word || s.current_word_index < 0 ||
+      s.current_word_index >= s.total_words)
+    return;
 
-  char msg[64];
-  snprintf(msg, sizeof(msg), "Word %d: %s", s.current_word_index + 1, word);
+  snprintf(s.entered_words[s.current_word_index], sizeof(s.entered_words[0]),
+           "%s", word);
+  s.current_word_index++;
+  s.prefix_len = 0;
+  secure_memzero(s.current_prefix, sizeof(s.current_prefix));
+  cleanup_ui();
 
-  dialog_show_confirm(msg, word_confirmation_cb, NULL, DIALOG_STYLE_OVERLAY);
-  secure_memzero(msg, sizeof(msg));
-}
-
-static void word_confirmation_cb(bool confirmed, void *user_data) {
-  (void)user_data;
-
-  if (confirmed) {
-    snprintf(s.entered_words[s.current_word_index], sizeof(s.entered_words[0]),
-             "%s", s.pending_word);
-    s.current_word_index++;
-    s.prefix_len = 0;
-    secure_memzero(s.current_prefix, sizeof(s.current_prefix));
-    secure_memzero(s.pending_word, sizeof(s.pending_word));
-    cleanup_ui();
-
-    if (s.current_word_index >= s.total_words) {
-      finish_mnemonic();
-    } else {
-      // Clear cache when moving to last word so it gets recalculated
-      if (s.checksum_filter_mode && s.current_word_index == s.total_words - 1) {
-        bip39_filter_clear_last_word_cache();
-      }
-      create_keyboard_input();
-    }
+  if (s.current_word_index >= s.total_words) {
+    finish_mnemonic();
   } else {
-    secure_memzero(s.pending_word, sizeof(s.pending_word));
-    if (s.current_menu) {
-      ui_menu_destroy(s.current_menu);
-      s.current_menu = NULL;
+    // Clear cache when moving to last word so it gets recalculated
+    if (s.checksum_filter_mode && s.current_word_index == s.total_words - 1) {
+      bip39_filter_clear_last_word_cache();
     }
-
-    if (s.keyboard) {
-      ui_keyboard_show(s.keyboard);
-      update_keyboard_state();
-    } else {
-      create_keyboard_input();
-    }
+    create_keyboard_input();
   }
 }
+
+static void suggestion_cb(const char *word) { apply_current_word(word); }
 
 static void create_word_count_menu(void) {
   cleanup_ui();
@@ -173,9 +150,20 @@ static void update_keyboard_state(void) {
   ui_keyboard_set_letters_enabled(s.keyboard, valid_letters);
   ui_keyboard_set_key_enabled(s.keyboard, UI_KB_KEY_BACKSPACE,
                               s.prefix_len > 0 || s.current_word_index > 0);
+  /* OK applies the word only when the prefix is unambiguous;
+   * otherwise the candidate strip below is the selection path. */
   ui_keyboard_set_ok_enabled(s.keyboard,
-                             s.prefix_len > 0 && match_count > 0 &&
-                                 match_count <= BIP39_MAX_FILTERED_WORDS);
+                             s.prefix_len > 0 && match_count == 1);
+
+  /* Live Electrum-style candidates: every match (tap applies it
+   * immediately).  Above the displayable cap, keep typing. */
+  filter_words_by_prefix();
+  if (s.prefix_len > 0 && match_count > 0 &&
+      match_count <= BIP39_MAX_FILTERED_WORDS)
+    ui_keyboard_set_suggestions(s.keyboard, s.filtered_words,
+                                s.filtered_count);
+  else
+    ui_keyboard_set_suggestions(s.keyboard, NULL, 0);
 }
 
 static void back_confirm_cb(bool confirmed, void *user_data) {
@@ -201,35 +189,13 @@ static void create_keyboard_input(void) {
   s.keyboard = ui_keyboard_create(s.screen, title, keyboard_callback);
   if (!s.keyboard)
     return;
+  ui_keyboard_set_suggestion_cb(s.keyboard, suggestion_cb);
 
   // Back button top-left
   s.back_btn = ui_create_back_button(s.screen, back_btn_cb);
 
   update_keyboard_state();
   ui_keyboard_show(s.keyboard);
-}
-
-static void create_word_select_menu(void) {
-  cleanup_ui();
-  s.current_mode = MODE_WORD_SELECT;
-  filter_words_by_prefix();
-
-  if (s.filtered_count == 0) {
-    create_keyboard_input();
-    return;
-  }
-
-  char title[64];
-  snprintf(title, sizeof(title), "Select: %s...", s.current_prefix);
-
-  s.current_menu = ui_menu_create(s.screen, title, back_to_keyboard_cb);
-  if (!s.current_menu)
-    return;
-
-  for (int i = 0; i < s.filtered_count; i++) {
-    ui_menu_add_entry(s.current_menu, s.filtered_words[i], word_selected_cb);
-  }
-  ui_menu_show(s.current_menu);
 }
 
 static void on_word_count_selected(int word_count) {
@@ -246,13 +212,7 @@ static void keyboard_callback(char key) {
     if (s.prefix_len < BIP39_MAX_PREFIX_LEN) {
       s.current_prefix[s.prefix_len++] = key;
       s.current_prefix[s.prefix_len] = '\0';
-
-      filter_words_by_prefix();
-      if (s.filtered_count == 1) {
-        show_word_confirmation(s.filtered_words[0]);
-      } else {
-        update_keyboard_state();
-      }
+      update_keyboard_state();
     }
   } else if (key == UI_KB_BACKSPACE) {
     if (s.prefix_len > 0) {
@@ -270,26 +230,13 @@ static void keyboard_callback(char key) {
       update_keyboard_state();
     }
   } else if (key == UI_KB_OK) {
+    /* Enabled only on an unambiguous prefix (see
+     * update_keyboard_state). */
     filter_words_by_prefix();
-    if (s.filtered_count > 0)
-      create_word_select_menu();
+    if (s.filtered_count == 1)
+      apply_current_word(s.filtered_words[0]);
   }
 }
-
-static void word_selected_cb(void) {
-  if (!s.current_menu)
-    return;
-
-  int selected = ui_menu_get_selected(s.current_menu);
-  if (selected < 0 || selected >= s.filtered_count)
-    return;
-
-  const char *word = s.filtered_words[selected];
-  ui_menu_hide(s.current_menu);
-  show_word_confirmation(word);
-}
-
-static void back_to_keyboard_cb(void) { create_keyboard_input(); }
 
 static void back_cb(void) {
   switch (s.current_mode) {
@@ -320,10 +267,6 @@ static void back_cb(void) {
         create_word_count_menu();
       }
     }
-    break;
-
-  case MODE_WORD_SELECT:
-    create_keyboard_input();
     break;
   }
 }
