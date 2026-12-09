@@ -218,6 +218,24 @@ static int step_generate(seedkeeper_card_t *c, void *ctx, char *err,
     return -1;
   }
 
+  /* save_entropy=1 also leaves the applet's entropy companion on the
+   * card (type 0x80, label "entropy", id assigned right after the raw
+   * secret): remove it so each New attempt does not orphan a pair.
+   * Best effort -- the raw secret is already gone and the entropy is
+   * in RAM, so a cleanup failure must not fail the flow. */
+  {
+    kern_seedkeeper_header_t hdrs[16];
+    size_t n = 16;
+
+    if (seedkeeper_list_headers(&c->sk, hdrs, &n) == 0) {
+      for (size_t i = 0; i < n; i++) {
+        if (hdrs[i].type == 0x80 && hdrs[i].id == id + 1 &&
+            hdrs[i].label_valid && strcmp(hdrs[i].label, "entropy") == 0)
+          (void)seedkeeper_reset_secret(&c->sk, hdrs[i].id);
+      }
+    }
+  }
+
   SECURE_FREE_STRING(new_mnemonic);
   if (kern_bip39_mnemonic_from_bytes(NULL, new_entropy, SEED_BYTES,
                                      &new_mnemonic) != WALLY_OK ||
