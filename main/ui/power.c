@@ -76,8 +76,7 @@ static void format_fingerprint(void) {
              "Power off?\n\n"
              "Device Fingerprint:\n"
              "unavailable\n\n"
-             "#808080 Full details: Settings > Security > "
-             "Analyze Device State#");
+             "#808080 Details: Security > Analyze Device State#");
     if (s_msg_label)
       lv_label_set_text(s_msg_label, text);
     return;
@@ -85,15 +84,15 @@ static void format_fingerprint(void) {
   device_verify_words4(s_global_sha, g1, g2, g3, g4);
   /* Four words (~44 bits, independent slices) in green on their
    * own line (header + words do not fit one line); referral in
-   * gray.  Confirm labels have recolor enabled; #00FF00/#808080
-   * are theme green/gray.  A runtime match proves nothing -- the
-   * trusted check is the RAM-booted Analyze run (design §11). */
+   * gray, short enough to stay on one line.  Confirm labels have
+   * recolor enabled; #00FF00/#808080 are theme green/gray.  A
+   * runtime match proves nothing -- the trusted check is the
+   * RAM-booted Analyze run (design §11). */
   snprintf(text, sizeof(text),
            "Power off?\n\n"
            "Device Fingerprint:\n"
            "#00FF00 %s %s %s %s#\n\n"
-           "#808080 Full details: Settings > Security > "
-           "Analyze Device State#",
+           "#808080 Details: Security > Analyze Device State#",
            g1, g2, g3, g4);
   if (s_msg_label)
     lv_label_set_text(s_msg_label, text);
@@ -197,23 +196,20 @@ void ui_power_off_show_confirm(void *user_data) {
   s_running = false;
   s_poll_elapsed_ms = 0;
   /* Reserve the final fingerprint's space up front: the overlay
-   * box is fitted to its creation text, so creating with the short
+   * box is fitted to its creation text, so creating with a short
    * placeholder would let the buttons be overrun when the longer
-   * text lands.  The placeholder mirrors the final line structure
-   * exactly (header / words / blank / referral) so the box height
-   * -- and button position -- never changes when the real words
-   * arrive. */
+   * text lands.  The placeholder uses worst-case word lengths
+   * (8 chars each, the BIP39 maximum) so the fitted height covers
+   * every word combination, wrapped or not. */
   msg = bsp_pmic_can_power_off()
             ? "Power off?\n\n"
               "Device Fingerprint:\n"
-              "-- -- -- --\n\n"
-              "#808080 Full details: Settings > Security > "
-              "Analyze Device State#"
+              "aaaaaaaa aaaaaaaa aaaaaaaa aaaaaaaa\n\n"
+              "#808080 Details: Security > Analyze Device State#"
             : "Unload key and reboot?\n\n"
               "Device Fingerprint:\n"
-              "-- -- -- --\n\n"
-              "#808080 Full details: Settings > Security > "
-              "Analyze Device State#";
+              "aaaaaaaa aaaaaaaa aaaaaaaa aaaaaaaa\n\n"
+              "#808080 Details: Security > Analyze Device State#";
   /* Reuse the standard confirm dialog; the message label is updated
    * in place once the light fingerprint lands. */
   dialog_show_confirm_ex(msg, power_confirmed_cb, NULL,
