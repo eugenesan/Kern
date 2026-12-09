@@ -240,6 +240,26 @@ static int card_login(seedkeeper_card_t *c, char *err, size_t err_cap) {
   return 0;
 }
 
+/* Power the chip and start polling BEFORE the tap prompt flips to
+ * "Tap the card...": on this phone a card tapped during bring-up
+ * setup (field still off, ~1-2 s) is reliably missed, and the user
+ * cannot hold it through the touchscreen steps anyway.  This is
+ * krux's prepare() pattern. */
+static int card_wait_for_card(seedkeeper_card_t *c, char *err,
+                              size_t err_cap) {
+  if (kern_nfc_prepare(&c->nfc) != 0) {
+    snprintf(err, err_cap, "NFC device unavailable");
+    return -1;
+  }
+  need_tap = true;
+  if (kern_nfc_wait_card(&c->nfc) != 0) {
+    seedkeeper_page_log("kern-nexus seedkeeper: no tag\n");
+    snprintf(err, err_cap, "No card found");
+    return -1;
+  }
+  return 0;
+}
+
 /* Full open for callers that have no identification step: identify,
  * then verify the PIN just entered. */
 static int card_open_full(seedkeeper_card_t *c, char *err, size_t err_cap) {
@@ -256,16 +276,8 @@ int seedkeeper_card_identify(seedkeeper_card_t *c, char *err,
   }
   c->logged_in = 0;
 
-  if (c->nfc.fd < 0 && kern_nfc_open(&c->nfc) != 0) {
-    snprintf(err, err_cap, "NFC device unavailable");
+  if (card_wait_for_card(c, err, err_cap) != 0)
     return -1;
-  }
-  need_tap = true;
-  if (kern_nfc_bring_up(&c->nfc) != 0) {
-    seedkeeper_page_log("kern-nexus seedkeeper: no tag\n");
-    snprintf(err, err_cap, "No card found");
-    return -1;
-  }
   seedkeeper_page_log("kern-nexus seedkeeper: tag active\n");
   seedkeeper_init(&c->sk,
                    SK_TRANSPORT,
@@ -313,16 +325,8 @@ int seedkeeper_card_open(seedkeeper_card_t *c, const char *pin, char *err,
    * fingerprint pin guarantees it is the identified card. */
   c->card_identified = 0;
 
-  if (c->nfc.fd < 0 && kern_nfc_open(&c->nfc) != 0) {
-    snprintf(err, err_cap, "NFC device unavailable");
+  if (card_wait_for_card(c, err, err_cap) != 0)
     return -1;
-  }
-  need_tap = true;
-  if (kern_nfc_bring_up(&c->nfc) != 0) {
-    seedkeeper_page_log("kern-nexus seedkeeper: no tag\n");
-    snprintf(err, err_cap, "No card found");
-    return -1;
-  }
   seedkeeper_page_log("kern-nexus seedkeeper: tag active\n");
   seedkeeper_init(&c->sk,
                    SK_TRANSPORT,
@@ -336,15 +340,8 @@ int seedkeeper_card_relogin(seedkeeper_card_t *c, char *err, size_t err_cap) {
     return -1;
   }
   seedkeeper_page_log("kern-nexus seedkeeper: link lost, re-activating\n");
-  if (c->nfc.fd < 0 && kern_nfc_open(&c->nfc) != 0) {
-    snprintf(err, err_cap, "NFC device unavailable");
+  if (card_wait_for_card(c, err, err_cap) != 0)
     return -1;
-  }
-  need_tap = true;
-  if (kern_nfc_bring_up(&c->nfc) != 0) {
-    snprintf(err, err_cap, "No card found");
-    return -1;
-  }
   seedkeeper_init(&c->sk,
                    SK_TRANSPORT,
                    &c->nfc);
@@ -527,6 +524,9 @@ static char work_error[ERR_LEN];
 static void card_work(void) {
   char err[ERR_LEN] = {0};
 
+  /* New top-level operation: clear any sticky NFC cancel left by a
+   * previous one (the page flag was already reset by page_run). */
+  kern_nfc_reset_cancel();
   work_error[0] = '\0';
   if (seedkeeper_card_run(&card, last_step, last_ctx, last_retry_on_link_loss,
                           err, sizeof(err)) != 0) {
@@ -682,7 +682,7 @@ void seedkeeper_page_identify_then(void (*confirmed_cb)(void)) {
     done_identify(NULL);
     return;
   }
-  seedkeeper_page_run("Tap the card to identify it...", step_identify, true,
+  seedkeeper_page_run("Preparing NFC...", step_identify, true,
                       done_identify, NULL);
 }
 
@@ -710,8 +710,7 @@ static void pin_ready_cb(lv_event_t *e) {
     return;
   }
 
-  seedkeeper_page_run("Tap the card and hold it...", step_open, false,
-                      done_open, NULL);
+  seedkeeper_page_run("Preparing...", step_open, false, done_open, NULL);
 }
 
 /* Runs on the worker task. */
@@ -823,7 +822,7 @@ static void page_create_inner(bool deferred, const char *title,
   } else {
     /* Identify first: tap the card, check the words, then the PIN
      * field appears.  No PIN is typed before the card is known. */
-    seedkeeper_page_run("Tap the card to identify it...", step_identify,
+    seedkeeper_page_run("Preparing NFC...", step_identify,
                         true, done_identify, NULL);
   }
 }
