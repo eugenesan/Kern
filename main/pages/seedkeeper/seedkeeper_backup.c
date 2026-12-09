@@ -25,6 +25,11 @@
 static void (*return_callback)(void) = NULL;
 
 static ui_text_input_t label_input = {0};
+static lv_obj_t *label_hint = NULL;
+/* Default label when the user leaves the field empty: the loaded
+ * seed's fingerprint (8 lowercase hex chars), as backups used to
+ * be named.  Shown on the label screen so the user knows. */
+static char fingerprint_label[9] = "kern";
 static char secret_label[SEEDKEEPER_MAX_LABEL + 1];
 static char secret_passphrase[256];
 static char stored_id[8];
@@ -44,7 +49,7 @@ static void label_ready_cb(lv_event_t *e) {
   const char *text = lv_textarea_get_text(label_input.textarea);
   snprintf(secret_label, sizeof(secret_label), "%s", text ? text : "");
   if (!secret_label[0])
-    snprintf(secret_label, sizeof(secret_label), "%s", DEFAULT_LABEL);
+    snprintf(secret_label, sizeof(secret_label), "%s", fingerprint_label);
   ui_secure_clear_textarea(label_input.textarea);
   ui_text_input_hide(&label_input);
   passphrase_page_create(lv_screen_active(), return_from_passphrase_cb,
@@ -56,14 +61,45 @@ static void label_ready_cb(lv_event_t *e) {
 static void backup_ui_cleanup(void) {
   if (label_input.textarea)
     ui_text_input_destroy(&label_input);
+  label_hint = NULL; /* child of the page screen, deleted with it */
   passphrase_page_destroy();
 }
 
 static void show_label_input(void) {
+  uint8_t fp[BIP32_KEY_FINGERPRINT_LEN];
+
+  if (key_get_fingerprint(fp)) {
+    static const char hexd[] = "0123456789abcdef";
+    for (size_t i = 0; i < BIP32_KEY_FINGERPRINT_LEN; i++) {
+      fingerprint_label[2 * i] = hexd[fp[i] >> 4];
+      fingerprint_label[2 * i + 1] = hexd[fp[i] & 0xF];
+    }
+    fingerprint_label[2 * BIP32_KEY_FINGERPRINT_LEN] = '\0';
+  } else {
+    snprintf(fingerprint_label, sizeof(fingerprint_label), "%s",
+             DEFAULT_LABEL);
+  }
+
   if (!label_input.textarea)
     ui_text_input_create(&label_input, seedkeeper_page_container(), "Label",
                          false, label_ready_cb);
   ui_text_input_show(&label_input);
+
+  if (!label_hint && label_input.textarea) {
+    char hint[64];
+
+    label_hint = lv_label_create(seedkeeper_page_container());
+    lv_label_set_long_mode(label_hint, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(label_hint, LV_PCT(85));
+    lv_obj_align_to(label_hint, label_input.textarea,
+                    LV_ALIGN_OUT_BOTTOM_MID, 0, 10);
+    theme_apply_label(label_hint, false);
+    lv_obj_set_style_text_font(label_hint, theme_font_medium(), 0);
+    snprintf(hint, sizeof(hint),
+             "Leave empty to use the seed fingerprint %s.",
+             fingerprint_label);
+    lv_label_set_text(label_hint, hint);
+  }
 }
 
 /* --- the passphrase ----------------------------------------------------- */
