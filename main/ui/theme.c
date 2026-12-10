@@ -22,6 +22,7 @@ static int sz_corner_button_height;
 static int sz_small_padding;
 static int sz_logo;
 static int sz_key_gap;
+static int sz_chip_height;
 static int sz_slider_height;
 static int sz_slider_knob_pad;
 
@@ -59,8 +60,29 @@ void theme_init(void) {
   sz_slider_knob_pad = (sz_min_touch - sz_slider_height) / 2; // 35
 
   ui_font_policy_t policy = ui_font_policy_for_display(scr_w, scr_h);
-  theme_font_pair_t small = font_pair_for_size(policy.small_px);
-  theme_font_pair_t medium = font_pair_for_size(policy.medium_px);
+  uint16_t small_px = policy.small_px;
+  uint16_t medium_px = policy.medium_px;
+
+  /* Displays larger than every policy board (min_dim > 720, e.g.
+   * Nexus 5 at 1080) otherwise fall into the catch-all band while
+   * the min_dim-scaled controls keep growing, so text ends up
+   * proportionally far smaller than on the policy boards.  Bump one
+   * baked size up on such displays; policy boards are unaffected. */
+  {
+    static const uint16_t baked_sizes[] = {16, 22, 24, 28, 30, 32, 34, 40, 48};
+    if (scr_min_dim > 720) {
+      for (size_t i = 0; i + 1 < sizeof(baked_sizes) / sizeof(baked_sizes[0]);
+           i++) {
+        if (baked_sizes[i] == small_px)
+          small_px = baked_sizes[i + 1];
+        if (baked_sizes[i] == medium_px)
+          medium_px = baked_sizes[i + 1];
+      }
+    }
+  }
+
+  theme_font_pair_t small = font_pair_for_size(small_px);
+  theme_font_pair_t medium = font_pair_for_size(medium_px);
 
   font_small = *small.text;
   font_small.fallback = small.icon;
@@ -68,7 +90,20 @@ void theme_init(void) {
   font_medium = *medium.text;
   font_medium.fallback = medium.icon;
 
-  theme_font_pair_t large = font_pair_for_size(48);
+  sz_chip_height = (int)lv_font_get_line_height(&font_small) + 2 * sz_key_gap;
+
+  /* Large = next baked size above this board's medium, so the
+   * enlargement ratio holds on small panels too (fixed 48px would
+   * dwarf a 320px-wide display). */
+  static const uint16_t baked_sizes[] = {16, 22, 24, 28, 30, 32, 34, 40, 48};
+  uint16_t large_px = 48;
+  for (size_t i = 0; i < sizeof(baked_sizes) / sizeof(baked_sizes[0]); i++) {
+    if (baked_sizes[i] > medium_px) {
+      large_px = baked_sizes[i];
+      break;
+    }
+  }
+  theme_font_pair_t large = font_pair_for_size(large_px);
   font_large = *large.text;
   font_large.fallback = large.icon;
 
@@ -109,6 +144,20 @@ const lv_font_t *theme_font_medium(void) { return &font_medium; }
 
 const lv_font_t *theme_font_large(void) { return &font_large; }
 
+int32_t theme_keyboard_height(int32_t top_y, int min_rows) {
+  /* Rows of standard button height: key size follows the theme
+   * metrics (min_dim-scaled), not a fraction of screen height, so
+   * tall portrait panels don't get enormous keys and short
+   * landscape panels don't get squeezed.  Shrunk only when the
+   * rows would not fit below `top_y`. */
+  int32_t avail = scr_h - top_y;
+  int32_t desired = theme_button_height() * (min_rows > 0 ? min_rows : 1);
+
+  if (avail >= 0 && desired > avail)
+    desired = avail;
+  return desired;
+}
+
 int theme_screen_width(void) { return scr_w; }
 int theme_screen_height(void) { return scr_h; }
 int theme_min_dim(void) { return scr_min_dim; }
@@ -125,5 +174,6 @@ int theme_corner_button_height(void) { return sz_corner_button_height; }
 int theme_small_padding(void) { return sz_small_padding; }
 int theme_logo_size(void) { return sz_logo; }
 int theme_key_gap(void) { return sz_key_gap; }
+int theme_chip_height(void) { return sz_chip_height; }
 int theme_slider_height(void) { return sz_slider_height; }
 int theme_slider_knob_pad(void) { return sz_slider_knob_pad; }

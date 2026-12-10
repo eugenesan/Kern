@@ -28,6 +28,15 @@ const lv_font_t *theme_font_medium(void);
  * user must read accurately at arm's length: seed words, PIN tip. */
 const lv_font_t *theme_font_large(void);
 
+/* Keyboard height for `min_rows` rows below a reserved header band
+ * at `top_y`: rows of standard button height (theme metrics, scaled
+ * by min_dim like every other control), shrunk only when they would
+ * not fit in the space below `top_y`.  Screen-fraction sizing made
+ * keys enormous on tall portrait panels and squeezed them on short
+ * landscape ones; row sizing keeps key height identical to buttons
+ * everywhere.  Single source for every keyboard surface. */
+int32_t theme_keyboard_height(int32_t top_y, int min_rows);
+
 // Screen dimensions (cached, never changes at runtime)
 int theme_screen_width(void);
 int theme_screen_height(void);
@@ -52,6 +61,11 @@ int theme_corner_button_height(void);
 int theme_small_padding(void);
 int theme_logo_size(void);
 int theme_key_gap(void);
+/* Minimal chip height for word chips in hint/entered lists: small
+ * font line + key-gap padding top/bottom.  Small font (one step
+ * below keyboard text) so 24 words fit 4-per-line even on the
+ * smallest panels; tight margins save the remaining space. */
+int theme_chip_height(void);
 int theme_slider_height(void);
 // Knob padding that grows the knob to min_touch size; also the knob's
 // overhang past the track, so use it as vertical clearance around sliders.

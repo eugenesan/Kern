@@ -297,14 +297,10 @@ void ui_text_input_create(ui_text_input_t *input, lv_obj_t *parent,
   lv_group_add_obj(input->input_group, input->textarea);
   lv_group_focus_obj(input->textarea);
 
-  /* Keyboard on active screen: half the remaining height (keys
-   * stay tappable; less framebuffer to flush per keystroke, which
-   * is the main input lag on this display). */
-  int32_t kb_h = (LV_VER_RES - (ta_y + ta_h + theme_default_padding())) / 2;
-  if (kb_h > LV_HOR_RES / 2)
-    kb_h = LV_HOR_RES / 2;
-  if (kb_h < theme_button_height() * 4)
-    kb_h = theme_button_height() * 4;
+  /* Keyboard on active screen: half the remaining height below the
+   * textarea (see theme_keyboard_height). */
+  int32_t kb_h = theme_keyboard_height(ta_y + ta_h + theme_default_padding(),
+                                       4);
   input->keyboard = lv_keyboard_create(lv_screen_active());
   lv_obj_set_size(input->keyboard, LV_HOR_RES, kb_h);
   lv_obj_align(input->keyboard, LV_ALIGN_BOTTOM_MID, 0, 0);
