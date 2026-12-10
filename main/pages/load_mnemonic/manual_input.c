@@ -11,6 +11,9 @@
 #include "../../utils/secure_mem.h"
 #include "../../utils/session_cleanup.h"
 #include "../shared/mnemonic_editor.h"
+#include "kern_wally.h"
+#include <wally_bip39.h>
+#include <wally_core.h>
 #include <lvgl.h>
 #include <stdio.h>
 #include <string.h>
@@ -342,6 +345,21 @@ static void create_word_count_menu(void) {
   ui_word_count_selector_create(s.screen, back_cb, on_word_count_selected);
 }
 
+/* Checksum validity of the entered list (complete lists only). */
+static bool entered_list_valid(void) {
+  char mnemonic[MAX_MNEMONIC_LEN];
+  mnemonic[0] = '\0';
+  for (int i = 0; i < s.total_words; i++) {
+    if (i > 0)
+      strncat(mnemonic, " ", sizeof(mnemonic) - strlen(mnemonic) - 1);
+    strncat(mnemonic, s.entered_words[i],
+            sizeof(mnemonic) - strlen(mnemonic) - 1);
+  }
+  bool valid = kern_bip39_mnemonic_validate(NULL, mnemonic) == WALLY_OK;
+  secure_memzero(mnemonic, sizeof(mnemonic));
+  return valid;
+}
+
 static void update_keyboard_state(void) {
   if (!s.keyboard)
     return;
@@ -349,12 +367,16 @@ static void update_keyboard_state(void) {
   char title[48];
   bool is_last_word =
       s.checksum_filter_mode && s.current_word_index == s.total_words - 1;
+  /* Once the list is complete, mark checksum validity in the title. */
+  const char *valid_mark = "";
+  if (s.entered_count >= s.total_words && s.total_words > 0)
+    valid_mark = entered_list_valid() ? " " LV_SYMBOL_OK : " " LV_SYMBOL_CLOSE;
   if (is_last_word) {
-    snprintf(title, sizeof(title), "Word %d/%d (checksum)",
-             s.current_word_index + 1, s.total_words);
+    snprintf(title, sizeof(title), "Word %d/%d (checksum)%s",
+             s.current_word_index + 1, s.total_words, valid_mark);
   } else {
-    snprintf(title, sizeof(title), "Word %d/%d", s.current_word_index + 1,
-             s.total_words);
+    snprintf(title, sizeof(title), "Word %d/%d%s", s.current_word_index + 1,
+             s.total_words, valid_mark);
   }
   ui_keyboard_set_title(s.keyboard, title);
   ui_keyboard_set_input_text(s.keyboard, s.current_prefix);

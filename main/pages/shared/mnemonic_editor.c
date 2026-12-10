@@ -332,8 +332,10 @@ static void update_keyboard_state(void) {
 
   bool checksum_word = editing_checksum_word();
   char title[48];
-  snprintf(title, sizeof(title), "Word %d/%d%s", s.editing_word_index + 1,
-           s.total_words, checksum_word ? " (checksum)" : "");
+  snprintf(title, sizeof(title), "Word %d/%d%s %s",
+           s.editing_word_index + 1, s.total_words,
+           checksum_word ? " (checksum)" : "",
+           is_checksum_valid() ? LV_SYMBOL_OK : LV_SYMBOL_CLOSE);
   ui_keyboard_set_title(s.keyboard, title);
   ui_keyboard_set_input_text(s.keyboard, s.current_prefix);
 
@@ -861,6 +863,7 @@ void mnemonic_editor_page_create(lv_obj_t *parent, void (*return_cb)(void),
   s.screen = theme_create_page_container(parent);
   create_ui();
   s.grid_total_words = s.total_words;
+  s.last_edited_index = s.total_words > 0 ? s.total_words - 1 : 0;
 }
 
 void mnemonic_editor_page_show(void) {

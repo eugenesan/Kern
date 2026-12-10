@@ -17,7 +17,11 @@
 #define KB_SPACE 5
 #define KB_MODE                                                                \
   (LV_BUTTONMATRIX_CTRL_NO_REPEAT | LV_BUTTONMATRIX_CTRL_CLICK_TRIG | 2)
-#define KB_BACKSPACE (LV_BUTTONMATRIX_CTRL_CHECKED | 2)
+/* Shift (ABC/abc mode buttons) at normal key width, unlike the
+ * wider 1# mode button. */
+#define KB_SHIFT                                                               \
+  (LV_BUTTONMATRIX_CTRL_NO_REPEAT | LV_BUTTONMATRIX_CTRL_CLICK_TRIG | 1)
+#define KB_BACKSPACE (LV_BUTTONMATRIX_CTRL_CHECKED | 1)
 #define KB_ACTION (LV_KEYBOARD_CTRL_BUTTON_FLAGS | 2)
 
 // LVGL keeps one global map table for every keyboard, so a scan-capable and a
@@ -45,18 +49,18 @@
 
 // q w e r t y u i o p / a s d f g h j k l / ABC z x c v b n m <- / 1# , _ .
 #define KB_CTRL_LETTERS                                                        \
-  KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY,      \
-      KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY,  \
-      KB_KEY, KB_MODE, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
+      KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
+      KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
+      KB_KEY, KB_SHIFT, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
       KB_BACKSPACE, KB_MODE, KB_KEY, KB_SPACE, KB_KEY
 
 // 1..0 / @ # $ % & * + - = / / ( ) [ ] { } < > " ' / abc ! ? ; : _ \ | <- / ~ ^
 // ` _
-#define KB_CTRL_SPEC                                                           \
-  KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY,      \
-      KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY,  \
-      KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY,  \
-      KB_KEY, KB_KEY, KB_KEY, KB_MODE, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
+#define KB_CTRL_SPEC                                                        \
+      KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
+      KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
+      KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
+      KB_KEY, KB_KEY, KB_KEY, KB_SHIFT, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
       KB_KEY, KB_KEY, KB_BACKSPACE, KB_KEY, KB_KEY, KB_KEY, KB_SPACE
 
 static const char *const compact_kb_map_lc[] = {KB_ROWS_LC, LV_SYMBOL_OK, ""};
@@ -242,6 +246,9 @@ static void ui_text_input_eye_cb(lv_event_t *e) {
                     hidden ? LV_SYMBOL_EYE_CLOSE : LV_SYMBOL_EYE_OPEN);
 }
 
+static bool kb_shift_once;
+static void scan_kb_event_cb(lv_event_t *e);
+
 void ui_text_input_create(ui_text_input_t *input, lv_obj_t *parent,
                           const char *placeholder, bool password_mode,
                           lv_event_cb_t ready_cb) {
@@ -306,6 +313,10 @@ void ui_text_input_create(ui_text_input_t *input, lv_obj_t *parent,
   lv_obj_align(input->keyboard, LV_ALIGN_BOTTOM_MID, 0, 0);
   lv_keyboard_set_textarea(input->keyboard, input->textarea);
   lv_keyboard_set_mode(input->keyboard, LV_KEYBOARD_MODE_TEXT_LOWER);
+  kb_shift_once = false;
+  lv_obj_remove_event_cb(input->keyboard, lv_keyboard_def_event_cb);
+  lv_obj_add_event_cb(input->keyboard, scan_kb_event_cb, LV_EVENT_VALUE_CHANGED,
+                      input);
   lv_obj_add_event_cb(input->keyboard, ready_cb, LV_EVENT_READY, NULL);
 
   lv_keyboard_set_map(input->keyboard, LV_KEYBOARD_MODE_TEXT_LOWER,
@@ -320,8 +331,14 @@ void ui_text_input_create(ui_text_input_t *input, lv_obj_t *parent,
   input->scan_user_data = NULL;
 }
 
-// Replaces LVGL's default key handler so the scan key reaches the page instead
-// of being typed into the textarea.
+// Replaces LVGL's default key handler on every ui_text_input keyboard
+// (installed in ui_text_input_create): the scan key reaches the page
+// instead of being typed into the textarea, and ABC acts as a
+// one-shot shift (LVGL stock behaviour is a persistent upper/lower
+// toggle, i.e. capslock): after one uppercase letter the keyboard
+// drops back to lower case.  Pressing abc cancels the shift.
+static bool kb_shift_once = false;
+
 static void scan_kb_event_cb(lv_event_t *e) {
   ui_text_input_t *input = lv_event_get_user_data(e);
   lv_obj_t *kb = lv_event_get_current_target(e);
@@ -332,7 +349,19 @@ static void scan_kb_event_cb(lv_event_t *e) {
       input->scan_cb(input->scan_user_data);
     return;
   }
+  if (txt && strcmp(txt, "ABC") == 0)
+    kb_shift_once = true;
+  else if (txt && (strcmp(txt, "abc") == 0 || strcmp(txt, "1#") == 0))
+    kb_shift_once = false;
+
   lv_keyboard_def_event_cb(e);
+
+  if (kb_shift_once && txt && txt[0] >= 'A' && txt[0] <= 'Z' &&
+      txt[1] == '\0' &&
+      lv_keyboard_get_mode(kb) == LV_KEYBOARD_MODE_TEXT_UPPER) {
+    kb_shift_once = false;
+    lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_TEXT_LOWER);
+  }
 }
 
 void ui_text_input_enable_scan(ui_text_input_t *input,
@@ -341,9 +370,7 @@ void ui_text_input_enable_scan(ui_text_input_t *input,
     return;
   input->scan_cb = cb;
   input->scan_user_data = user_data;
-  lv_obj_remove_event_cb(input->keyboard, lv_keyboard_def_event_cb);
-  lv_obj_add_event_cb(input->keyboard, scan_kb_event_cb, LV_EVENT_VALUE_CHANGED,
-                      input);
+  /* scan_kb_event_cb already installed by ui_text_input_create. */
   lv_keyboard_set_map(input->keyboard, LV_KEYBOARD_MODE_TEXT_LOWER,
                       compact_kb_map_lc_scan, compact_kb_ctrl_letters_scan);
   lv_keyboard_set_map(input->keyboard, LV_KEYBOARD_MODE_TEXT_UPPER,
