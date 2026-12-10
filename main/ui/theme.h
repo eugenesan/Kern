@@ -24,6 +24,10 @@ lv_color_t accent_color(void);
 // Theme fonts
 const lv_font_t *theme_font_small(void);
 const lv_font_t *theme_font_medium(void);
+/* Largest text size (next baked size above this board's medium), for
+ * security-critical copy the user must read accurately at arm's
+ * length: seed words, PIN guidance. */
+const lv_font_t *theme_font_large(void);
 
 // Screen dimensions (cached, never changes at runtime)
 int theme_screen_width(void);
