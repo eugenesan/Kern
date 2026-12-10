@@ -12,6 +12,7 @@
 #include "../../ui/theme_widgets.h"
 #include "../load/load.h"
 #include "../scan/scan.h"
+#include "../seedkeeper/seedkeeper_hub.h"
 #include "../session_lock.h"
 #include "../settings/wallet_settings.h"
 #include "addresses.h"
@@ -36,6 +37,7 @@ UI_NAV_SIMPLE_OPS(backup_menu_ops, backup_menu_page);
 UI_NAV_SIMPLE_OPS(scan_ops, scan_page);
 UI_NAV_SIMPLE_OPS(load_ops, load_page);
 UI_NAV_SIMPLE_OPS(advanced_tools_ops, advanced_tools_page);
+UI_NAV_SIMPLE_OPS(seedkeeper_hub_ops, seedkeeper_hub_page);
 
 /* --- Menu actions --- */
 
@@ -47,6 +49,7 @@ static void menu_load_cb(void) { ui_nav_push(&load_ops, NULL); }
 static void menu_advanced_tools_cb(void) {
   ui_nav_push(&advanced_tools_ops, NULL);
 }
+static void menu_seedkeeper_cb(void) { ui_nav_push(&seedkeeper_hub_ops, NULL); }
 
 static void settings_button_cb(lv_event_t *e) {
   (void)e;
@@ -123,6 +126,11 @@ static void home_build_widgets(lv_obj_t *parent) {
                               menu_backup_cb);
   ui_menu_add_entry_with_icon(s.main_menu, ICON_TOOLBOX, "Advanced Tools",
                               menu_advanced_tools_cb);
+  /* The hub (Identify Card, list/delete, info) was only reachable
+   * from login-screen settings; after a load/new-seed success the
+   * user lands here with no path back to it short of rebooting. */
+  ui_menu_add_entry_with_icon(s.main_menu, ICON_KEY, "SeedKeeper",
+                              menu_seedkeeper_cb);
 
   // Power button at top-left (power-off on PMIC boards, unload+reboot
   // otherwise)
