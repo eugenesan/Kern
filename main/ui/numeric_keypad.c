@@ -215,7 +215,11 @@ void ui_numeric_keypad_open(ui_numeric_keypad_t **handle,
 
   keypad->numpad = lv_btnmatrix_create(keypad->container);
   lv_btnmatrix_set_map(keypad->numpad, NUMPAD_MAP);
-  lv_obj_set_size(keypad->numpad, LV_PCT(90), LV_PCT(60));
+  lv_obj_set_size(keypad->numpad, LV_PCT(90),
+                  theme_keyboard_height(
+                      theme_corner_button_height() + pad * 2 +
+                          lv_font_get_line_height(theme_font_medium()) + pad,
+                      4));
   lv_obj_align(keypad->numpad, LV_ALIGN_BOTTOM_MID, 0, -pad);
   theme_apply_btnmatrix(keypad->numpad);
   theme_set_btnmatrix_action(keypad->numpad, KEY_IDX_BACKSPACE);

@@ -196,7 +196,11 @@ void ui_path_keypad_open(ui_path_keypad_t **handle,
 
   keypad->keypad = lv_btnmatrix_create(keypad->container);
   lv_btnmatrix_set_map(keypad->keypad, KEYPAD_MAP);
-  lv_obj_set_size(keypad->keypad, LV_PCT(90), LV_PCT(60));
+  lv_obj_set_size(keypad->keypad, LV_PCT(90),
+                  theme_keyboard_height(
+                      theme_corner_button_height() + pad * 2 +
+                          lv_font_get_line_height(theme_font_medium()) + pad,
+                      4));
   lv_obj_align(keypad->keypad, LV_ALIGN_BOTTOM_MID, 0, -pad);
   theme_apply_btnmatrix(keypad->keypad);
   theme_set_btnmatrix_action(keypad->keypad, KEY_IDX_BACKSPACE);
