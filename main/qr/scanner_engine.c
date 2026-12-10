@@ -7,6 +7,7 @@
 #include "frame_pool.h"
 #include "parser.h"
 #include "ur_decoder.h"
+#include "video.h"
 #include "yuv420.h"
 #include <driver/ppa.h>
 #include <esp_heap_caps.h>
@@ -73,6 +74,12 @@ static const char *TAG = "QR_SCANNER";
 
 static camera_pipeline_t pipeline;
 static qr_scanner_geometry_t active_geom;
+
+// The Nexus 5 bridge delivers the Y plane at the sensor size; the ESP32-P4
+// path delivers RGB565 and goes through the PPA.  In gray mode the decoder
+// reads the whole frame and only the preview is cropped and scaled in C.
+static bool gray_camera = false;
+static uint32_t gray_w = 0, gray_h = 0;
 
 // Decode frames (YUV420) go from the camera to the decoder, preview frames
 // (RGB565) from the camera to LVGL. Neither consumer is waited for: the camera
@@ -286,9 +293,10 @@ static bool allocate_frame_buffers(const qr_scanner_geometry_t *geom) {
 
   // The PPA checks the size it is handed, not just the allocation.
   decode_buffer_size = camera_pipeline_align_size(
-      YUV420_FRAME_BYTES(geom->decode_size, geom->decode_size));
-  preview_buffer_size = camera_pipeline_align_size((size_t)geom->preview_size *
-                                                   geom->preview_size * 2);
+      gray_camera ? (size_t)gray_w * gray_h
+                  : YUV420_FRAME_BYTES(geom->decode_size, geom->decode_size));
+  preview_buffer_size = camera_pipeline_align_size(
+      (size_t)geom->preview_size * geom->preview_size * (gray_camera ? 1 : 2));
 
   for (size_t i = 0; i < FRAME_POOL_SIZE; i++) {
     decode_buffers[i] = camera_pipeline_alloc_buffer(decode_buffer_size);
@@ -338,12 +346,21 @@ static void qr_decode_task(void *pvParameters) {
   k_quirc_result_t qr_result;
   qr_progress_update_t progress_update = {0};
   uint8_t passes_since_yield = 0;
+  // A code that is not being read, after the exposure has had time to settle
+  // on the scene, is a focus problem: ask for a sweep.  It is not asked for
+  // again straight away, and a sweep that kept repeating would never let the
+  // code be read, so only a couple are tried before the user taps the preview.
+  int no_decode_frames = 0;
+  int sweeps_requested = 0;
+  uint32_t last_sweep_ms = 0;
 #if CONFIG_KERN_SCAN_PROFILING
   uint32_t last_payload_hash = 0;
   int last_part_index = -1;
 #endif
 
   while (true) {
+    bool decoded_this_frame = false;
+
     if (closing)
       break;
 
@@ -365,8 +382,11 @@ static void qr_decode_task(void *pvParameters) {
     uint8_t *qr_buf = k_quirc_begin(qr_decoder, NULL, NULL);
     if (qr_buf) {
       PROFILE_START(gray);
-      yuv420_extract_luma(decode_buffers[frame], active_geom.decode_size,
-                          active_geom.decode_size, qr_buf);
+      if (gray_camera)
+        memcpy(qr_buf, decode_buffers[frame], (size_t)gray_w * gray_h);
+      else
+        yuv420_extract_luma(decode_buffers[frame], active_geom.decode_size,
+                            active_geom.decode_size, qr_buf);
       PROFILE_END(gray);
       PROFILE_START(identify);
       k_quirc_end(qr_decoder, false);
@@ -428,6 +448,7 @@ static void qr_decode_task(void *pvParameters) {
 #endif
 
           if (part_index >= 0 || qr_parser->total == 1) {
+            decoded_this_frame = true;
             progress_update.format = qr_parser->format;
             bool publish_progress = (qr_parser->format == FORMAT_PMOFN ||
                                      qr_parser->format == FORMAT_BBQR) &&
@@ -473,6 +494,21 @@ static void qr_decode_task(void *pvParameters) {
       // mnemonic or PSBT fragment - now lives only here, on a task stack that
       // outlives the scan.
       secure_memzero(&qr_result, sizeof(qr_result));
+    }
+
+    if (decoded_this_frame) {
+      no_decode_frames = 0;
+    } else if (!settings_active && !closing) {
+      no_decode_frames++;
+      if (no_decode_frames >= 15 && sweeps_requested < 2 &&
+          lv_tick_elaps(last_sweep_ms) > 5000) {
+        last_sweep_ms = lv_tick_get();
+        no_decode_frames = 0;
+        if (sweeps_requested++ == 0)
+          app_video_refocus();
+        else
+          app_video_refocus_cached();
+      }
     }
 
     if (++passes_since_yield >= QR_DECODE_PASSES_PER_YIELD) {
@@ -622,6 +658,103 @@ static bool preview_pass_done_cb(ppa_client_handle_t client,
   return false;
 }
 
+/* Precomputed row/column maps.  The old per-pixel 64-bit divisions cost
+ * ~90 ms per frame at 960x960, which capped the preview at ~5 fps.  The
+ * geometry is constant for a session, so build the maps once. */
+static uint32_t *s_crop_xmap;
+static uint32_t *s_crop_ymap;
+static uint32_t s_crop_map_dw, s_crop_map_dh;
+static uint32_t s_crop_map_x, s_crop_map_y, s_crop_map_size;
+static bool s_crop_map_flip_x, s_crop_map_flip_y;
+
+static void gray_scale_crop(const uint8_t *src, uint32_t sw, uint32_t sh,
+                            uint32_t crop_x, uint32_t crop_y, uint32_t crop,
+                            uint8_t *dst, uint32_t dw, uint32_t dh,
+                            bool flip_x, bool flip_y) {
+  (void)sh;
+  if (!s_crop_xmap || !s_crop_ymap || s_crop_map_dw != dw ||
+      s_crop_map_dh != dh || s_crop_map_x != crop_x ||
+      s_crop_map_y != crop_y || s_crop_map_size != crop ||
+      s_crop_map_flip_x != flip_x || s_crop_map_flip_y != flip_y) {
+    free(s_crop_xmap);
+    free(s_crop_ymap);
+    s_crop_xmap = malloc((size_t)dw * sizeof(uint32_t));
+    s_crop_ymap = malloc((size_t)dh * sizeof(uint32_t));
+    s_crop_map_dw = dw;
+    s_crop_map_dh = dh;
+    s_crop_map_x = crop_x;
+    s_crop_map_y = crop_y;
+    s_crop_map_size = crop;
+    s_crop_map_flip_x = flip_x;
+    s_crop_map_flip_y = flip_y;
+    if (s_crop_xmap && s_crop_ymap) {
+      for (uint32_t x = 0; x < dw; x++) {
+        uint32_t sx = flip_x ? (dw - 1 - x) : x;
+        s_crop_xmap[x] = crop_x + (uint32_t)(((uint64_t)sx * crop) / dw);
+      }
+      for (uint32_t y = 0; y < dh; y++) {
+        uint32_t sy = flip_y ? (dh - 1 - y) : y;
+        s_crop_ymap[y] = crop_y + (uint32_t)(((uint64_t)sy * crop) / dh);
+      }
+    }
+  }
+  if (!s_crop_xmap || !s_crop_ymap)
+    return;
+  for (uint32_t y = 0; y < dh; y++) {
+    const uint8_t *row = src + (size_t)s_crop_ymap[y] * sw;
+    uint8_t *out = dst + (size_t)y * dw;
+    for (uint32_t x = 0; x < dw; x++)
+      out[x] = row[s_crop_xmap[x]];
+  }
+}
+
+static void gray_frame_operation(const uint8_t *buf, uint32_t w, uint32_t h) {
+  if (!gray_w || !gray_h || w != gray_w || h != gray_h)
+    return;
+
+  int decode_index = -1;
+  portENTER_CRITICAL_SAFE(&pool_lock);
+  decode_index = frame_pool_acquire(&decode_pool);
+  portEXIT_CRITICAL_SAFE(&pool_lock);
+  if (decode_index < 0) {
+    PROFILE_COUNT(no_buffer);
+    return;
+  }
+
+  /* The decoder gets the whole sensor frame at native size: a QR anywhere
+   * in view is found, and the modules keep every captured pixel. */
+  uint8_t *decode_frame = decode_buffers[decode_index];
+  memcpy(decode_frame, buf, (size_t)w * h);
+
+  int preview_index;
+  portENTER_CRITICAL_SAFE(&pool_lock);
+  preview_index = frame_pool_acquire(&preview_pool);
+  portEXIT_CRITICAL_SAFE(&pool_lock);
+  if (preview_index >= 0) {
+    /* Preview stays a centred square for aiming; it is not what limits the
+     * decoder any more. */
+    uint32_t crop = w < h ? w : h;
+    if (crop > active_geom.preview_size)
+      crop = active_geom.preview_size;
+    uint32_t ox = (w - crop) / 2;
+    uint32_t oy = (h - crop) / 2;
+    /* The sensor is mounted rotated relative to the panel; flip both axes
+     * for the preview, as Krux does.  The decoder keeps the raw frame. */
+    gray_scale_crop(buf, w, h, ox, oy, crop, preview_buffers[preview_index],
+                    active_geom.preview_size, active_geom.preview_size, true,
+                    true);
+    portENTER_CRITICAL_SAFE(&pool_lock);
+    frame_pool_finish(&preview_pool, preview_index);
+    portEXIT_CRITICAL_SAFE(&pool_lock);
+  }
+
+  portENTER_CRITICAL_SAFE(&pool_lock);
+  frame_pool_finish(&decode_pool, decode_index);
+  portEXIT_CRITICAL_SAFE(&pool_lock);
+  if (qr_frame_ready)
+    xSemaphoreGive(qr_frame_ready);
+}
+
 static void on_camera_frame(ppa_client_handle_t ppa, uint8_t *camera_buf,
                             uint32_t width, uint32_t height, size_t len,
                             void *ctx) {
@@ -632,6 +765,11 @@ static void on_camera_frame(ppa_client_handle_t ppa, uint8_t *camera_buf,
   if (closing || !decode_buffers[0] || !preview_buffers[0] || width == 0 ||
       height == 0)
     return;
+
+  if (gray_camera) {
+    gray_frame_operation(camera_buf, width, height);
+    return;
+  }
 
 #if CONFIG_KERN_SCAN_PROFILING
   static int64_t last_camera_frame;
@@ -824,6 +962,18 @@ bool qr_scanner_engine_start(const qr_scanner_geometry_t *geom) {
   scan_profile_start();
 #endif
 
+  gray_camera = app_video_get_format() == APP_VIDEO_FMT_GREY;
+  if (gray_camera) {
+    uint32_t width = 0, height = 0;
+    if (app_video_get_resolution(&width, &height) != ESP_OK || !width ||
+        !height) {
+      width = 960;
+      height = 1280;
+    }
+    gray_w = width;
+    gray_h = height;
+  }
+
   active_geom = *geom;
   closing = false;
   sequence_in_progress = false;
@@ -837,7 +987,8 @@ bool qr_scanner_engine_start(const qr_scanner_geometry_t *geom) {
   if (!allocate_frame_buffers(geom))
     return false;
 
-  if (!qr_decoder_init(geom->decode_size, geom->decode_size))
+  if (!qr_decoder_init(gray_camera ? gray_w : geom->decode_size,
+                       gray_camera ? gray_h : geom->decode_size))
     ESP_LOGE(TAG, "Failed to initialize QR decoder");
 
   // The PPA scales every frame twice: to the decode frame, then the preview.
