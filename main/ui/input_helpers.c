@@ -15,10 +15,16 @@
 // repeats when held.
 #define KB_KEY 1
 #define KB_SPACE 5
+#define KB_SPACE3 3
+/* Bottom-row mode buttons (?123/ABC/QR) are 2 units wide so their
+ * text fits; every other key is 1 unit like letters, bottom-row
+ * space is 3 units (KB_SPACE3). */
 #define KB_MODE                                                                \
   (LV_BUTTONMATRIX_CTRL_NO_REPEAT | LV_BUTTONMATRIX_CTRL_CLICK_TRIG | 2)
-#define KB_BACKSPACE (LV_BUTTONMATRIX_CTRL_CHECKED | 2)
-#define KB_ACTION (LV_KEYBOARD_CTRL_BUTTON_FLAGS | 2)
+#define KB_SHIFT                                                               \
+  (LV_BUTTONMATRIX_CTRL_NO_REPEAT | LV_BUTTONMATRIX_CTRL_CLICK_TRIG | 1)
+#define KB_BACKSPACE (LV_BUTTONMATRIX_CTRL_CHECKED | 1)
+#define KB_ACTION (LV_KEYBOARD_CTRL_BUTTON_FLAGS | 1)
 
 // LVGL keeps one global map table for every keyboard, so a scan-capable and a
 // plain variant of each mode must both stay static, and create() always
@@ -27,46 +33,53 @@
 
 #define KB_ROWS_LC                                                             \
   "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "\n", "a", "s", "d", "f",  \
-      "g", "h", "j", "k", "l", "\n", "ABC", "z", "x", "c", "v", "b", "n", "m", \
-      LV_SYMBOL_BACKSPACE, "\n", "1#", ",", " ", "."
+      "g", "h", "j", "k", "l", "\n", LV_SYMBOL_UP, "z", "x", "c", "v", "b", "n", "m", \
+      LV_SYMBOL_BACKSPACE, "\n", "?123", ",", " ", "."
 
 #define KB_ROWS_UC                                                             \
   "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "\n", "A", "S", "D", "F",  \
-      "G", "H", "J", "K", "L", "\n", "abc", "Z", "X", "C", "V", "B", "N", "M", \
-      LV_SYMBOL_BACKSPACE, "\n", "1#", ",", " ", "."
+      "G", "H", "J", "K", "L", "\n", LV_SYMBOL_DOWN, "Z", "X", "C", "V", "B", "N", "M", \
+      LV_SYMBOL_BACKSPACE, "\n", "?123", ",", " ", "."
 
 // Five rows covering every printable ASCII symbol (',' and '.' live on the
 // letter pages) so any externally created passphrase or KEF key can be typed.
 #define KB_ROWS_SPEC                                                           \
-  "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n", "@", "#", "$", "%",  \
-      "&", "*", "+", "-", "=", "/", "\n", "(", ")", "[", "]", "{", "}", "<",   \
-      ">", "\"", "'", "\n", "abc", "!", "?", ";", ":", "_", "\\", "|",         \
-      LV_SYMBOL_BACKSPACE, "\n", "~", "^", "`", " "
+  "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n", "~", "`", "|", "^",  \
+      "=", "{", "}", "[", "]", "\n", LV_SYMBOL_UP, "*", "\"", "'", ":", ";", \
+      "!", "?", LV_SYMBOL_BACKSPACE, "\n", "ABC", "<", " ", ">"
+#define KB_ROWS_SPEC2                                                          \
+  "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n", "@", "#", "$", "_",  \
+      "%", "-", "+", "(", ")", "\n", LV_SYMBOL_DOWN, "\\", "\"", "'", ":", ";", \
+      "/", "%", LV_SYMBOL_BACKSPACE, "\n", "ABC", "<", " ", ">"
 
-// q w e r t y u i o p / a s d f g h j k l / ABC z x c v b n m <- / 1# , _ .
+// q w e r t y u i o p / a s d f g h j k l / UP z x c v b n m <- / ?123 , _ .
 #define KB_CTRL_LETTERS                                                        \
-  KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY,      \
-      KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY,  \
-      KB_KEY, KB_MODE, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
-      KB_BACKSPACE, KB_MODE, KB_KEY, KB_SPACE, KB_KEY
+      KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
+      KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
+      KB_KEY, KB_SHIFT, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
+      KB_BACKSPACE, KB_MODE, KB_KEY, KB_SPACE3, KB_KEY
 
-// 1..0 / @ # $ % & * + - = / / ( ) [ ] { } < > " ' / abc ! ? ; : _ \ | <- / ~ ^
-// ` _
-#define KB_CTRL_SPEC                                                           \
-  KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY,      \
-      KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY,  \
-      KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY,  \
-      KB_KEY, KB_KEY, KB_KEY, KB_MODE, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
-      KB_KEY, KB_KEY, KB_BACKSPACE, KB_KEY, KB_KEY, KB_KEY, KB_SPACE
+// Symbols pages (4 rows each, identical sizes): p1 1..0 / ~`|^={}[]* / ?123 \"':;! <- / ABC< >
+// p2 1..0 / @#$_%-+()! / ?123 *"':;/ <- / ABC< >
+#define KB_CTRL_SPEC                                                        \
+      KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
+      KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
+      KB_KEY, KB_SHIFT, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
+      KB_BACKSPACE, KB_MODE, KB_KEY, KB_SPACE3, KB_KEY
+
 
 static const char *const compact_kb_map_lc[] = {KB_ROWS_LC, LV_SYMBOL_OK, ""};
 static const char *const compact_kb_map_uc[] = {KB_ROWS_UC, LV_SYMBOL_OK, ""};
 static const char *const compact_kb_map_spec[] = {KB_ROWS_SPEC, LV_SYMBOL_OK,
                                                   ""};
+static const char *const compact_kb_map_spec2[] = {KB_ROWS_SPEC2, LV_SYMBOL_OK,
+                                                   ""};
 static const lv_buttonmatrix_ctrl_t compact_kb_ctrl_letters[] = {
     KB_CTRL_LETTERS, KB_ACTION};
 static const lv_buttonmatrix_ctrl_t compact_kb_ctrl_spec[] = {KB_CTRL_SPEC,
                                                               KB_ACTION};
+static const lv_buttonmatrix_ctrl_t compact_kb_ctrl_spec2[] = {
+    KB_CTRL_SPEC, KB_ACTION};
 
 static const char *const compact_kb_map_lc_scan[] = {KB_ROWS_LC, ICON_QR_CODE,
                                                      LV_SYMBOL_OK, ""};
@@ -74,9 +87,13 @@ static const char *const compact_kb_map_uc_scan[] = {KB_ROWS_UC, ICON_QR_CODE,
                                                      LV_SYMBOL_OK, ""};
 static const char *const compact_kb_map_spec_scan[] = {
     KB_ROWS_SPEC, ICON_QR_CODE, LV_SYMBOL_OK, ""};
+static const char *const compact_kb_map_spec2_scan[] = {
+    KB_ROWS_SPEC2, ICON_QR_CODE, LV_SYMBOL_OK, ""};
 static const lv_buttonmatrix_ctrl_t compact_kb_ctrl_letters_scan[] = {
     KB_CTRL_LETTERS, KB_SCAN, KB_ACTION};
 static const lv_buttonmatrix_ctrl_t compact_kb_ctrl_spec_scan[] = {
+    KB_CTRL_SPEC, KB_SCAN, KB_ACTION};
+static const lv_buttonmatrix_ctrl_t compact_kb_ctrl_spec2_scan[] = {
     KB_CTRL_SPEC, KB_SCAN, KB_ACTION};
 
 // Corner buttons (back/power top-left, settings top-right) all share the
@@ -242,6 +259,10 @@ static void ui_text_input_eye_cb(lv_event_t *e) {
                     hidden ? LV_SYMBOL_EYE_CLOSE : LV_SYMBOL_EYE_OPEN);
 }
 
+static bool kb_shift_once;
+static bool kb_caps_lock = false;
+static uint32_t kb_last_shift_tick = 0;static void scan_kb_event_cb(lv_event_t *e);
+
 void ui_text_input_create(ui_text_input_t *input, lv_obj_t *parent,
                           const char *placeholder, bool password_mode,
                           lv_event_cb_t ready_cb) {
@@ -306,6 +327,11 @@ void ui_text_input_create(ui_text_input_t *input, lv_obj_t *parent,
   lv_obj_align(input->keyboard, LV_ALIGN_BOTTOM_MID, 0, 0);
   lv_keyboard_set_textarea(input->keyboard, input->textarea);
   lv_keyboard_set_mode(input->keyboard, LV_KEYBOARD_MODE_TEXT_LOWER);
+  kb_shift_once = false;
+  kb_caps_lock = false;
+  lv_obj_remove_event_cb(input->keyboard, lv_keyboard_def_event_cb);
+  lv_obj_add_event_cb(input->keyboard, scan_kb_event_cb, LV_EVENT_VALUE_CHANGED,
+                      input);
   lv_obj_add_event_cb(input->keyboard, ready_cb, LV_EVENT_READY, NULL);
 
   lv_keyboard_set_map(input->keyboard, LV_KEYBOARD_MODE_TEXT_LOWER,
@@ -314,14 +340,32 @@ void ui_text_input_create(ui_text_input_t *input, lv_obj_t *parent,
                       compact_kb_map_uc, compact_kb_ctrl_letters);
   lv_keyboard_set_map(input->keyboard, LV_KEYBOARD_MODE_SPECIAL,
                       compact_kb_map_spec, compact_kb_ctrl_spec);
+  lv_keyboard_set_map(input->keyboard, LV_KEYBOARD_MODE_USER_1,
+                      compact_kb_map_spec2, compact_kb_ctrl_spec2);
 
   theme_apply_btnmatrix_styles(input->keyboard);
   input->scan_cb = NULL;
   input->scan_user_data = NULL;
 }
 
-// Replaces LVGL's default key handler so the scan key reaches the page instead
-// of being typed into the textarea.
+// Replaces LVGL's default key handler on every ui_text_input keyboard
+// (installed in ui_text_input_create): the scan key reaches the page
+// instead of being typed into the textarea, and ABC acts as a
+// one-shot shift (LVGL stock behaviour is a persistent upper/lower
+// toggle, i.e. capslock): after one uppercase letter the keyboard
+// drops back to lower case.  Pressing abc cancels the shift.
+static bool kb_shift_once = false;
+
+/* Shift button (id 19: row 3 first key in both alpha maps) drawn
+ * filled while caps-locked.  Reapplied after every mode switch,
+ * which reapplies the ctrl map and would wipe the CHECKED bit. */
+static void kb_apply_caps_style(lv_obj_t *kb) {
+  if (kb_caps_lock)
+    lv_buttonmatrix_set_button_ctrl(kb, 19, LV_BUTTONMATRIX_CTRL_CHECKED);
+  else
+    lv_buttonmatrix_clear_button_ctrl(kb, 19, LV_BUTTONMATRIX_CTRL_CHECKED);
+}
+
 static void scan_kb_event_cb(lv_event_t *e) {
   ui_text_input_t *input = lv_event_get_user_data(e);
   lv_obj_t *kb = lv_event_get_current_target(e);
@@ -332,7 +376,74 @@ static void scan_kb_event_cb(lv_event_t *e) {
       input->scan_cb(input->scan_user_data);
     return;
   }
+  /* Shift/alpha mode buttons carry icons or ABC, handled here so
+   * labels stay free of LVGL's text-matched mode constants: the
+   * arrow-up shift button (lower map) arms one-shot shift, the
+   * arrow-down button (upper map) cancels it, and ABC (special
+   * map, bottom-left where 1# sits in alpha maps) returns to
+   * lower-case alpha. */
+  if (txt && strcmp(txt, LV_SYMBOL_UP) == 0) {
+    if (lv_keyboard_get_mode(kb) == LV_KEYBOARD_MODE_SPECIAL) {
+      kb_shift_once = false;
+      kb_caps_lock = false;
+      lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_USER_1);
+      kb_apply_caps_style(kb);
+      return;
+    }
+    kb_shift_once = true;
+    kb_last_shift_tick = lv_tick_get();
+    lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_TEXT_UPPER);
+    kb_apply_caps_style(kb);
+    return;
+  }
+  if (txt && strcmp(txt, LV_SYMBOL_DOWN) == 0) {
+    if (lv_keyboard_get_mode(kb) == LV_KEYBOARD_MODE_USER_1) {
+      kb_shift_once = false;
+      kb_caps_lock = false;
+      lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_SPECIAL);
+      kb_apply_caps_style(kb);
+      return;
+    }
+    /* Second shift tap within 400 ms of the first: caps-lock
+     * (stay upper, shift button drawn filled/bold via CHECKED). */
+    if (kb_shift_once && !kb_caps_lock &&
+        lv_tick_diff(lv_tick_get(), kb_last_shift_tick) < 400) {
+      kb_caps_lock = true;
+      kb_shift_once = false;
+    } else {
+      kb_caps_lock = false;
+      kb_shift_once = false;
+      lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_TEXT_LOWER);
+    }
+    kb_apply_caps_style(kb);
+    return;
+  }
+  if (txt && strcmp(txt, "ABC") == 0) {
+    kb_shift_once = false;
+    kb_caps_lock = false;
+    lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_TEXT_LOWER);
+    kb_apply_caps_style(kb);
+    return;
+  }
+  /* ?123 in alpha goes to symbol page 1 (the numeric pages carry
+   * arrow toggles at the shift position instead). */
+  if (txt && strcmp(txt, "?123") == 0) {
+    kb_shift_once = false;
+    kb_caps_lock = false;
+    lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_SPECIAL);
+    kb_apply_caps_style(kb);
+    return;
+  }
+
   lv_keyboard_def_event_cb(e);
+
+  if (!kb_caps_lock && kb_shift_once && txt && txt[0] >= 'A' && txt[0] <= 'Z' &&
+      txt[1] == '\0' &&
+      lv_keyboard_get_mode(kb) == LV_KEYBOARD_MODE_TEXT_UPPER) {
+    kb_shift_once = false;
+    lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_TEXT_LOWER);
+  }
+  kb_apply_caps_style(kb);
 }
 
 void ui_text_input_enable_scan(ui_text_input_t *input,
@@ -341,15 +452,15 @@ void ui_text_input_enable_scan(ui_text_input_t *input,
     return;
   input->scan_cb = cb;
   input->scan_user_data = user_data;
-  lv_obj_remove_event_cb(input->keyboard, lv_keyboard_def_event_cb);
-  lv_obj_add_event_cb(input->keyboard, scan_kb_event_cb, LV_EVENT_VALUE_CHANGED,
-                      input);
+  /* scan_kb_event_cb already installed by ui_text_input_create. */
   lv_keyboard_set_map(input->keyboard, LV_KEYBOARD_MODE_TEXT_LOWER,
                       compact_kb_map_lc_scan, compact_kb_ctrl_letters_scan);
   lv_keyboard_set_map(input->keyboard, LV_KEYBOARD_MODE_TEXT_UPPER,
                       compact_kb_map_uc_scan, compact_kb_ctrl_letters_scan);
   lv_keyboard_set_map(input->keyboard, LV_KEYBOARD_MODE_SPECIAL,
                       compact_kb_map_spec_scan, compact_kb_ctrl_spec_scan);
+  lv_keyboard_set_map(input->keyboard, LV_KEYBOARD_MODE_USER_1,
+                      compact_kb_map_spec2_scan, compact_kb_ctrl_spec2_scan);
 }
 
 void ui_text_input_show(ui_text_input_t *input) {
