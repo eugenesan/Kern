@@ -264,8 +264,6 @@ void load_menu_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
                               "From Manual Input", from_manual_input_cb);
   ui_menu_add_entry_with_icon(load_menu, LV_SYMBOL_DRIVE, "From Flash",
                               from_flash_cb);
-  ui_menu_add_entry_with_icon(load_menu, ICON_SD_CARD, "From SD Card",
-                              from_sd_cb);
   ui_menu_show(load_menu);
 }
 

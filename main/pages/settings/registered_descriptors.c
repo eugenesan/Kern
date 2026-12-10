@@ -246,7 +246,6 @@ static void show_action_menu(void) {
   ui_menu_add_entry(action_menu, "View Descriptor", view_descriptor_cb);
   ui_menu_add_entry(action_menu, "Export QR Code", export_qr_cb);
   ui_menu_add_entry(action_menu, "Save to Flash", save_flash_cb);
-  ui_menu_add_entry(action_menu, "Save to SD Card", save_sd_cb);
   if (entry->persisted)
     ui_menu_add_entry(action_menu, "De-register and Delete",
                       deregister_action_cb);

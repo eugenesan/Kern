@@ -326,10 +326,11 @@ lv_obj_t *theme_create_label(lv_obj_t *parent, const char *text,
 }
 
 lv_obj_t *theme_create_page_title(lv_obj_t *parent, const char *text) {
-  // Secondary (grey) so titles read as quiet section headers and don't compete
-  // with the white button text below them. Matches the ui_menu title colour.
+  // Page names are enlarged and bright cyan so they read at arm's
+  // length and anchor each screen.
   lv_obj_t *label = theme_create_label(parent, text ? text : "", true);
-  lv_obj_set_style_text_font(label, theme_font_small(), 0);
+  lv_obj_set_style_text_font(label, theme_font_large(), 0);
+  lv_obj_set_style_text_color(label, accent_color(), 0);
   // Constrained to the space between the corner buttons and wrapped, so long
   // titles can't overlap the back button on narrow displays.
   int32_t reserved = 2 * theme_small_padding() + theme_corner_button_width();
