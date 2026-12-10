@@ -15,15 +15,15 @@
 // repeats when held.
 #define KB_KEY 1
 #define KB_SPACE 5
-#define KB_SPACE3 3
+/* All buttons are one unit wide (like letters), space excepted:
+ * mode buttons (1#/ABC/?123/QR), shift arrows and OK included, so
+ * every key has the same size on every page/row. */
 #define KB_MODE                                                                \
-  (LV_BUTTONMATRIX_CTRL_NO_REPEAT | LV_BUTTONMATRIX_CTRL_CLICK_TRIG | 2)
-/* Shift (ABC/abc mode buttons) at normal key width, unlike the
- * wider 1# mode button. */
+  (LV_BUTTONMATRIX_CTRL_NO_REPEAT | LV_BUTTONMATRIX_CTRL_CLICK_TRIG | 1)
 #define KB_SHIFT                                                               \
   (LV_BUTTONMATRIX_CTRL_NO_REPEAT | LV_BUTTONMATRIX_CTRL_CLICK_TRIG | 1)
 #define KB_BACKSPACE (LV_BUTTONMATRIX_CTRL_CHECKED | 1)
-#define KB_ACTION (LV_KEYBOARD_CTRL_BUTTON_FLAGS | 2)
+#define KB_ACTION (LV_KEYBOARD_CTRL_BUTTON_FLAGS | 1)
 
 // LVGL keeps one global map table for every keyboard, so a scan-capable and a
 // plain variant of each mode must both stay static, and create() always
@@ -44,12 +44,12 @@
 // letter pages) so any externally created passphrase or KEF key can be typed.
 #define KB_ROWS_SPEC                                                           \
   "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n", "~", "`", "|", "^",  \
-      "=", "{", "}", "[", "]", "\\", "\n", "?123", "*", "\"", "'", ":", ";", \
+      "=", "{", "}", "[", "]", "*", "\n", "?123", "\\", "\"", "'", ":", ";", \
       "!", "?", LV_SYMBOL_BACKSPACE, "\n", "ABC", "<", " ", ">"
 #define KB_ROWS_SPEC2                                                          \
   "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n", "@", "#", "$", "_",  \
-      "%", "-", "+", "(", ")", "/", "\n", "?123", "*", "\"", "'", ":", ";", \
-      "!", "%", LV_SYMBOL_BACKSPACE, "\n", "ABC", "<", " ", ">"
+      "%", "-", "+", "(", ")", "!", "\n", "?123", "*", "\"", "'", ":", ";", \
+      "/", "%", LV_SYMBOL_BACKSPACE, "\n", "ABC", "<", " ", ">"
 
 // q w e r t y u i o p / a s d f g h j k l / UP z x c v b n m <- / 1# , _ .
 #define KB_CTRL_LETTERS                                                        \
@@ -58,13 +58,13 @@
       KB_KEY, KB_SHIFT, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
       KB_BACKSPACE, KB_MODE, KB_KEY, KB_SPACE, KB_KEY
 
-// Symbols pages (4 rows each): p1 1..0 / ~`|^={}[]\ / ?123 *"':;!? <- / ABC< >
-// p2 @#$_%-+()/ / &<> / =\< <- / ABC,.
+// Symbols pages (4 rows each, identical sizes): p1 1..0 / ~`|^={}[]* / ?123 \"':;! <- / ABC< >
+// p2 1..0 / @#$_%-+()! / ?123 *"':;/ <- / ABC< >
 #define KB_CTRL_SPEC                                                        \
       KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
       KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
       KB_KEY, KB_KEY, KB_MODE, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
-      KB_KEY, KB_BACKSPACE, KB_MODE, KB_MODE, KB_SPACE3, KB_MODE
+      KB_KEY, KB_BACKSPACE, KB_MODE, KB_KEY, KB_SPACE, KB_KEY
 
 
 static const char *const compact_kb_map_lc[] = {KB_ROWS_LC, LV_SYMBOL_OK, ""};
