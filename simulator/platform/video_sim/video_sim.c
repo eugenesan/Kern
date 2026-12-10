@@ -374,6 +374,20 @@ bool app_video_has_focus_motor(void) { return false; }
 
 bool app_video_has_ae_control(void) { return false; }
 
+/* Fork additions used by qr_scanner/capture_entropy: no-op in sim. */
+esp_err_t app_video_refocus(void) { return ESP_OK; }
+
+esp_err_t app_video_refocus_cached(void) { return ESP_OK; }
+
+esp_err_t app_video_auto_focus(void) { return ESP_OK; }
+
+esp_err_t app_video_adjust_exposure(int32_t delta) {
+  (void)delta;
+  return ESP_OK;
+}
+
+video_fmt_t app_video_get_format(void) { return APP_VIDEO_FMT; }
+
 /* --- Simulator control API --- */
 
 void sim_video_set_qr_image(const char *path) {
