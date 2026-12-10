@@ -389,7 +389,7 @@ static void update_keyboard_state(void) {
   if (s.entered_count >= s.total_words && s.total_words > 0)
     valid_mark = entered_list_valid() ? " " LV_SYMBOL_OK : " " LV_SYMBOL_CLOSE;
   if (is_last_word) {
-    snprintf(title, sizeof(title), "Word %d/%d (checksum)%s",
+    snprintf(title, sizeof(title), "Word %d/%d (chk)%s",
              s.current_word_index + 1, s.total_words, valid_mark);
   } else {
     snprintf(title, sizeof(title), "Word %d/%d%s", s.current_word_index + 1,

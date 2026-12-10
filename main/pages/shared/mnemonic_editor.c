@@ -185,22 +185,29 @@ static void update_checksum_ui(void) {
   update_fingerprint_display();
 }
 
-/* Only for a new mnemonic: in an existing one the wrong word may be another,
- * so its real last word must stay reachable.  Also only when every
- * earlier word is present (a delete may have emptied the last slot;
- * the last-word filter needs complete preceding words). */
-static bool editing_checksum_word(void) {
-  /* The last-word filter only supports 12/24-word counts; for other
-   * counts (15/18/21, or after delete/insert to a non-standard
-   * count) it would return no valid letters at all and dead-end
-   * the keyboard, so fall back to normal filtering there. */
-  if (!s.is_new_mnemonic || s.editing_word_index != s.total_words - 1 ||
-      (s.total_words != 12 && s.total_words != 24))
+/* Checksum-constrain last-word editing whenever the list is
+ * otherwise complete and valid: 12/24-word counts (the last-word
+ * filter's supported counts - for other counts it would return no
+ * valid letters at all and dead-end the keyboard) with every
+ * earlier word a valid BIP39 word.  This applies regardless of how
+ * the list was loaded (new/generated or restored): offering plain
+ * prefix matches for the last word lets the user pick e.g. "arch"
+ * whose acceptance then invalidates the checksum, which reads as
+ * the keyboard offering an invalid choice.  With the constraint,
+ * any accepted last word keeps the seed valid. */
+static bool checksum_constrained(void) {
+  if (s.total_words != 12 && s.total_words != 24)
     return false;
   for (int i = 0; i + 1 < s.total_words; i++)
-    if (!s.entered_words[i][0])
+    if (!s.entered_words[i][0] ||
+        bip39_filter_get_word_index(s.entered_words[i]) < 0)
       return false;
   return true;
+}
+
+static bool editing_checksum_word(void) {
+  return checksum_constrained() &&
+         s.editing_word_index == s.total_words - 1;
 }
 
 static void filter_words_by_prefix(void) {
@@ -340,7 +347,7 @@ static void update_keyboard_state(void) {
   char title[48];
   snprintf(title, sizeof(title), "Word %d/%d%s %s",
            s.editing_word_index + 1, s.total_words,
-           checksum_word ? " (checksum)" : "",
+           checksum_word ? " (chk)" : "",
            is_checksum_valid() ? LV_SYMBOL_OK : LV_SYMBOL_CLOSE);
   ui_keyboard_set_title(s.keyboard, title);
   ui_keyboard_set_input_text(s.keyboard, s.current_prefix);
@@ -633,7 +640,7 @@ static void apply_edited_word(const char *word) {
   s.fingerprint_cached = false;
   update_word_label(s.editing_word_index);
 
-  if (s.is_new_mnemonic) {
+  if (s.is_new_mnemonic || checksum_constrained()) {
     // Auto-update last word if a different word was edited
     if (s.editing_word_index != s.total_words - 1) {
       if (recalculate_last_word()) {

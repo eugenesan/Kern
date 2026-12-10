@@ -128,6 +128,7 @@ ui_keyboard_t *ui_keyboard_create(lv_obj_t *parent, const char *title,
    * the region right of the corner zone instead of the full width
    * (long titles like "Word 11/11 (checksum) X" otherwise slide
    * under the button on narrow panels). */
+  lv_label_set_long_mode(kb->title_label, LV_LABEL_LONG_MODE_CLIP);
   lv_obj_set_width(kb->title_label,
                    theme_screen_width() - theme_corner_button_width() -
                        theme_small_padding());
