@@ -31,12 +31,12 @@
 
 #define KB_ROWS_LC                                                             \
   "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "\n", "a", "s", "d", "f",  \
-      "g", "h", "j", "k", "l", "\n", "ABC", "z", "x", "c", "v", "b", "n", "m", \
+      "g", "h", "j", "k", "l", "\n", LV_SYMBOL_UP, "z", "x", "c", "v", "b", "n", "m", \
       LV_SYMBOL_BACKSPACE, "\n", "1#", ",", " ", "."
 
 #define KB_ROWS_UC                                                             \
   "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "\n", "A", "S", "D", "F",  \
-      "G", "H", "J", "K", "L", "\n", "abc", "Z", "X", "C", "V", "B", "N", "M", \
+      "G", "H", "J", "K", "L", "\n", LV_SYMBOL_DOWN, "Z", "X", "C", "V", "B", "N", "M", \
       LV_SYMBOL_BACKSPACE, "\n", "1#", ",", " ", "."
 
 // Five rows covering every printable ASCII symbol (',' and '.' live on the
@@ -44,24 +44,24 @@
 #define KB_ROWS_SPEC                                                           \
   "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n", "@", "#", "$", "%",  \
       "&", "*", "+", "-", "=", "/", "\n", "(", ")", "[", "]", "{", "}", "<",   \
-      ">", "\"", "'", "\n", "abc", "!", "?", ";", ":", "_", "\\", "|",         \
-      LV_SYMBOL_BACKSPACE, "\n", "~", "^", "`", " "
+      ">", "\"", "'", "\n", "~", "!", "?", ";", ":", "_", "\\", "|",         \
+      LV_SYMBOL_BACKSPACE, "\n", "ABC", "^", "`", " "
 
-// q w e r t y u i o p / a s d f g h j k l / ABC z x c v b n m <- / 1# , _ .
+// q w e r t y u i o p / a s d f g h j k l / UP z x c v b n m <- / 1# , _ .
 #define KB_CTRL_LETTERS                                                        \
       KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
       KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
       KB_KEY, KB_SHIFT, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
       KB_BACKSPACE, KB_MODE, KB_KEY, KB_SPACE, KB_KEY
 
-// 1..0 / @ # $ % & * + - = / / ( ) [ ] { } < > " ' / abc ! ? ; : _ \ | <- / ~ ^
+// 1..0 / @ # $ % & * + - = / / ( ) [ ] { } < > " ' / ~ ! ? ; : _ \ | <- / ABC ^
 // ` _
 #define KB_CTRL_SPEC                                                        \
       KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
       KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
       KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
-      KB_KEY, KB_KEY, KB_KEY, KB_SHIFT, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
-      KB_KEY, KB_KEY, KB_BACKSPACE, KB_KEY, KB_KEY, KB_KEY, KB_SPACE
+      KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
+      KB_KEY, KB_KEY, KB_BACKSPACE, KB_MODE, KB_KEY, KB_KEY, KB_SPACE
 
 static const char *const compact_kb_map_lc[] = {KB_ROWS_LC, LV_SYMBOL_OK, ""};
 static const char *const compact_kb_map_uc[] = {KB_ROWS_UC, LV_SYMBOL_OK, ""};
@@ -349,9 +349,28 @@ static void scan_kb_event_cb(lv_event_t *e) {
       input->scan_cb(input->scan_user_data);
     return;
   }
-  if (txt && strcmp(txt, "ABC") == 0)
+  /* Shift/alpha mode buttons carry icons or ABC, handled here so
+   * labels stay free of LVGL's text-matched mode constants: the
+   * arrow-up shift button (lower map) arms one-shot shift, the
+   * arrow-down button (upper map) cancels it, and ABC (special
+   * map, bottom-left where 1# sits in alpha maps) returns to
+   * lower-case alpha. */
+  if (txt && strcmp(txt, LV_SYMBOL_UP) == 0) {
     kb_shift_once = true;
-  else if (txt && (strcmp(txt, "abc") == 0 || strcmp(txt, "1#") == 0))
+    lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_TEXT_UPPER);
+    return;
+  }
+  if (txt && strcmp(txt, LV_SYMBOL_DOWN) == 0) {
+    kb_shift_once = false;
+    lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_TEXT_LOWER);
+    return;
+  }
+  if (txt && strcmp(txt, "ABC") == 0) {
+    kb_shift_once = false;
+    lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_TEXT_LOWER);
+    return;
+  }
+  if (txt && strcmp(txt, "1#") == 0)
     kb_shift_once = false;
 
   lv_keyboard_def_event_cb(e);
