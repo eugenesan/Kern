@@ -124,7 +124,16 @@ ui_keyboard_t *ui_keyboard_create(lv_obj_t *parent, const char *title,
   lv_label_set_text(kb->title_label, title ? title : "");
   lv_obj_set_style_text_color(kb->title_label, accent_color(), 0);
   lv_obj_set_style_text_font(kb->title_label, theme_font_large(), 0);
-  lv_obj_align(kb->title_label, LV_ALIGN_TOP_MID, 0, theme_default_padding());
+  /* Keep the title clear of the corner back button: centre it in
+   * the region right of the corner zone instead of the full width
+   * (long titles like "Word 11/11 (checksum) X" otherwise slide
+   * under the button on narrow panels). */
+  lv_obj_set_width(kb->title_label,
+                   theme_screen_width() - theme_corner_button_width() -
+                       theme_small_padding());
+  lv_obj_set_style_text_align(kb->title_label, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align(kb->title_label, LV_ALIGN_TOP_RIGHT, -theme_small_padding(),
+               theme_default_padding());
 
   kb->input_label = lv_label_create(parent);
   lv_label_set_text(kb->input_label, "_");

@@ -189,7 +189,12 @@ static void update_checksum_ui(void) {
  * earlier word is present (a delete may have emptied the last slot;
  * the last-word filter needs complete preceding words). */
 static bool editing_checksum_word(void) {
-  if (!s.is_new_mnemonic || s.editing_word_index != s.total_words - 1)
+  /* The last-word filter only supports 12/24-word counts; for other
+   * counts (15/18/21, or after delete/insert to a non-standard
+   * count) it would return no valid letters at all and dead-end
+   * the keyboard, so fall back to normal filtering there. */
+  if (!s.is_new_mnemonic || s.editing_word_index != s.total_words - 1 ||
+      (s.total_words != 12 && s.total_words != 24))
     return false;
   for (int i = 0; i + 1 < s.total_words; i++)
     if (!s.entered_words[i][0])
