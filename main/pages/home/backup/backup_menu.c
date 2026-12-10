@@ -91,8 +91,6 @@ void backup_menu_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
   ui_menu_add_entry_with_icon(s.menu, ICON_QR_CODE, "QR Code", menu_qr_cb);
   ui_menu_add_entry_with_icon(s.menu, LV_SYMBOL_DRIVE, "Save to Flash",
                               menu_save_flash_cb);
-  ui_menu_add_entry_with_icon(s.menu, ICON_SD_CARD, "Save to SD",
-                              menu_save_sd_cb);
   ui_menu_add_entry_with_icon(s.menu, ICON_KEY, "To SeedKeeper",
                               menu_seedkeeper_cb);
 }

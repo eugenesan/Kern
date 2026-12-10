@@ -299,7 +299,6 @@ static void show_export_choice(void) {
     return;
   }
   ui_menu_add_entry(scan_ctx.export_menu, "Show QR code", export_show_qr_cb);
-  ui_menu_add_entry(scan_ctx.export_menu, "Save to SD card", export_save_sd_cb);
   ui_menu_show(scan_ctx.export_menu);
 }
 

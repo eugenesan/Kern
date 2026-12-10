@@ -127,7 +127,7 @@ esp_err_t storage_init(void) {
       .base_path = STORAGE_FLASH_BASE_PATH,
       .partition_label = SPIFFS_PARTITION_LABEL,
       .max_files = 5,
-      .format_if_mount_failed = true,
+      .format_if_mount_failed = false,
   };
 
   esp_err_t ret = esp_vfs_spiffs_register(&conf);
