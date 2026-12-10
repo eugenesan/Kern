@@ -298,6 +298,7 @@ set(APP_PAGE_SOURCES
     ${APP_PAGES_DIR}/login/about.c
     # Load mnemonic
     ${APP_PAGES_DIR}/load_mnemonic/load_menu.c
+    ${APP_PAGES_DIR}/load_mnemonic/load_seedkeeper.c
     ${APP_PAGES_DIR}/load_mnemonic/load_storage.c
     ${APP_PAGES_DIR}/load_mnemonic/manual_input.c
     ${APP_PAGES_DIR}/load_mnemonic/word_numbers_input.c
@@ -352,6 +353,11 @@ set(APP_PAGE_SOURCES
     ${APP_PAGES_DIR}/scan/psbt_sign_policy.c
     # Load page
     ${APP_PAGES_DIR}/load/load.c
+    # SeedKeeper card pages
+    ${APP_PAGES_DIR}/seedkeeper/seedkeeper_hub.c
+    ${APP_PAGES_DIR}/seedkeeper/seedkeeper_page.c
+    ${APP_PAGES_DIR}/seedkeeper/seedkeeper_backup.c
+    ${APP_PAGES_DIR}/seedkeeper/seedkeeper_new_seed.c
 )
 
 # --- QR + k_quirc + cUR ---
@@ -391,6 +397,21 @@ target_link_libraries(lvgl PUBLIC
     ${SDL2_LIBRARIES}
 )
 
+# SeedKeeper card stack: applet library + NFC dispatcher.  Without a
+# backend the card operations fail cleanly ("NFC device unavailable");
+# KERN_SIM_PCSC adds the host PC/SC backend (needs libpcsclite and a
+# running pcscd) so the pages can be exercised against a real reader
+# and card on the host.
+option(KERN_SIM_PCSC "Simulator: PC/SC host NFC backend" OFF)
+set(SEEDKEEPER_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/../components/seedkeeper/seedkeeper.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../components/nfc/nfc.c
+)
+if(KERN_SIM_PCSC)
+    list(APPEND SEEDKEEPER_SOURCES
+        ${CMAKE_CURRENT_SOURCE_DIR}/../components/nfc/nfc_pcsc.c)
+endif()
+
 add_executable(kern_simulator
     ${SIM_SOURCES}
     ${STUB_SOURCES}
@@ -404,6 +425,7 @@ add_executable(kern_simulator
     ${KQUIRC_SOURCES}
     ${CUR_SOURCES}
     ${BIP138_SOURCES}
+    ${SEEDKEEPER_SOURCES}
 )
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../main/core/sb_digests.cmake)
@@ -431,6 +453,8 @@ target_include_directories(kern_simulator PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../components/k_quirc/src
     ${CMAKE_CURRENT_SOURCE_DIR}/../components/cUR/src
     ${CMAKE_CURRENT_SOURCE_DIR}/../components/video
+    ${CMAKE_CURRENT_SOURCE_DIR}/../components/seedkeeper
+    ${CMAKE_CURRENT_SOURCE_DIR}/../components/nfc
     # LVGL
     ${LVGL_DIR}
     ${LVGL_DIR}/src
@@ -445,6 +469,7 @@ target_compile_definitions(kern_simulator PRIVATE
     K_QUIRC_ADAPTIVE_THRESHOLD
     K_QUIRC_BILINEAR_THRESHOLD
     $<$<BOOL:${SIM_WEBCAM}>:SIM_WEBCAM=1>
+    $<$<BOOL:${KERN_SIM_PCSC}>:KERN_NFC_BACKEND_PCSC=1>
     $<$<BOOL:${BSP_HAS_PMIC}>:BSP_HAS_PMIC=1>
     $<$<BOOL:${BSP_PMIC_CAN_POWER_OFF}>:BSP_PMIC_CAN_POWER_OFF=1>
     $<$<BOOL:${BSP_BATTERY_ADC}>:BSP_BATTERY_ADC=1>
@@ -495,6 +520,13 @@ target_link_libraries(kern_simulator PRIVATE
     z
     $<$<BOOL:${SIM_WEBCAM}>:v4l2_capture>
 )
+
+if(KERN_SIM_PCSC)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(PCSC REQUIRED libpcsclite)
+    target_include_directories(kern_simulator PRIVATE ${PCSC_INCLUDE_DIRS})
+    target_link_libraries(kern_simulator PRIVATE ${PCSC_LIBRARIES})
+endif()
 
 add_executable(kern_sim_storage_smoke
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/storage_smoke.c
