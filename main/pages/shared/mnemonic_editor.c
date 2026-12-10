@@ -44,6 +44,7 @@ static struct {
   lv_obj_t *fingerprint_label;
   ui_keyboard_t *keyboard;
   lv_obj_t *entered_panel;
+  bool chip_long_press_done;
   ui_menu_t *current_menu;
 
   void (*return_callback)(void);
@@ -386,6 +387,15 @@ static void keyboard_back_btn_cb(lv_event_t *e) {
 /* ---------- Entered-words panel (above the edit line) ---------- */
 
 static void entered_chip_clicked_cb(lv_event_t *e) {
+  /* The release after a long-press can deliver a click on the
+   * recreated chip under the finger (the delete handler rebuilds
+   * the panel, resetting LVGL's press tracking); swallow it so a
+   * delete never turns into a second-tap insert.  Cleared on the
+   * next press, so genuine taps are unaffected. */
+  if (s.chip_long_press_done) {
+    s.chip_long_press_done = false;
+    return;
+  }
   int idx = (int)(intptr_t)lv_event_get_user_data(e);
   /* Second tap on the selected word inserts an empty word before
    * it and starts editing the inserted slot. */
@@ -399,7 +409,13 @@ static void entered_chip_clicked_cb(lv_event_t *e) {
 /* Long-press on a word removes it from the list.  (Long-press
  * rather than swipe: slower touch panels may not register fast
  * swipes reliably.) */
+static void entered_chip_pressed_cb(lv_event_t *e) {
+  (void)e;
+  s.chip_long_press_done = false;
+}
+
 static void entered_chip_long_cb(lv_event_t *e) {
+  s.chip_long_press_done = true;
   jump_to_word((int)(intptr_t)lv_event_get_user_data(e));
   delete_current_word();
 }
@@ -453,6 +469,7 @@ static void refresh_entered_panel(void) {
     bool highlighted = i == s.editing_word_index;
     if (highlighted)
       lv_obj_set_style_bg_color(btn, highlight_color(), 0);
+    lv_obj_add_event_cb(btn, entered_chip_pressed_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(btn, entered_chip_clicked_cb, LV_EVENT_CLICKED,
                         (void *)(intptr_t)i);
     lv_obj_add_event_cb(btn, entered_chip_long_cb, LV_EVENT_LONG_PRESSED,
