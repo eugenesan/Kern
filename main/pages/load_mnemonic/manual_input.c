@@ -158,9 +158,18 @@ static void create_entered_panel(void) {
   lv_obj_update_layout(s.screen);
   lv_obj_t *input = ui_keyboard_get_input_obj(s.keyboard);
   int32_t chip_h = theme_chip_height();
-  int32_t gap = lv_obj_get_y(input) - theme_default_padding() -
-                (lv_obj_get_y(s.keyboard->title_label) +
-                 lv_obj_get_height(s.keyboard->title_label));
+  /* Panel top must also clear the corner back button (bottom edge at
+   * small_padding + corner height): the panel spans 96% of the width,
+   * so its first chip row would otherwise graze the button. */
+  int32_t panel_top = lv_obj_get_y(s.keyboard->title_label) +
+                      lv_obj_get_height(s.keyboard->title_label) +
+                      theme_default_padding();
+  int32_t corner_bottom = theme_small_padding() +
+                          theme_corner_button_height() +
+                          theme_small_padding();
+  if (panel_top < corner_bottom)
+    panel_top = corner_bottom;
+  int32_t gap = lv_obj_get_y(input) - theme_default_padding() - panel_top;
 
   if (gap < chip_h) {
     lv_obj_add_flag(s.entered_panel, LV_OBJ_FLAG_HIDDEN);
