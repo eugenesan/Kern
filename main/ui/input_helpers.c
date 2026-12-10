@@ -64,7 +64,7 @@
 #define KB_CTRL_SPEC                                                        \
       KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
       KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
-      KB_KEY, KB_MODE, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
+      KB_KEY, KB_SHIFT, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
       KB_BACKSPACE, KB_MODE, KB_KEY, KB_SPACE3, KB_KEY
 
 
