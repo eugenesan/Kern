@@ -13,7 +13,7 @@ kern_board_detect_from_kconfig()
 idf_component_register(
     SRCS ${SOURCES}
     INCLUDE_DIRS .
-    PRIV_REQUIRES lvgl ${KERN_BOARD_TOUCH} k_quirc esp_timer ${KERN_BOARD_REQUIRES}
+    PRIV_REQUIRES lvgl ${KERN_BOARD_TOUCH} k_quirc esp_timer seedkeeper nfc ${KERN_BOARD_REQUIRES}
                   libwally-core cUR sd_card bbqr deflate_codec video spiffs
                   nvs_flash efuse esp_hw_support esp_app_format mbedtls bip138
                   esp_driver_ppa app_update bootloader_support secure_memory bsp_common
