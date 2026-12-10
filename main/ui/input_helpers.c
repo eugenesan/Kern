@@ -15,11 +15,12 @@
 // repeats when held.
 #define KB_KEY 1
 #define KB_SPACE 5
-/* All buttons are one unit wide (like letters), space excepted:
- * mode buttons (1#/ABC/?123/QR), shift arrows and OK included, so
- * every key has the same size on every page/row. */
+#define KB_SPACE3 3
+/* Bottom-row mode buttons (1#/ABC/QR) are 2 units wide so their
+ * text fits; every other key is 1 unit like letters, bottom-row
+ * space is 3 units (KB_SPACE3). */
 #define KB_MODE                                                                \
-  (LV_BUTTONMATRIX_CTRL_NO_REPEAT | LV_BUTTONMATRIX_CTRL_CLICK_TRIG | 1)
+  (LV_BUTTONMATRIX_CTRL_NO_REPEAT | LV_BUTTONMATRIX_CTRL_CLICK_TRIG | 2)
 #define KB_SHIFT                                                               \
   (LV_BUTTONMATRIX_CTRL_NO_REPEAT | LV_BUTTONMATRIX_CTRL_CLICK_TRIG | 1)
 #define KB_BACKSPACE (LV_BUTTONMATRIX_CTRL_CHECKED | 1)
@@ -44,11 +45,11 @@
 // letter pages) so any externally created passphrase or KEF key can be typed.
 #define KB_ROWS_SPEC                                                           \
   "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n", "~", "`", "|", "^",  \
-      "=", "{", "}", "[", "]", "*", "\n", "?123", "\\", "\"", "'", ":", ";", \
+      "=", "{", "}", "[", "]", "\n", LV_SYMBOL_UP, "*", "\"", "'", ":", ";", \
       "!", "?", LV_SYMBOL_BACKSPACE, "\n", "ABC", "<", " ", ">"
 #define KB_ROWS_SPEC2                                                          \
   "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n", "@", "#", "$", "_",  \
-      "%", "-", "+", "(", ")", "!", "\n", "?123", "*", "\"", "'", ":", ";", \
+      "%", "-", "+", "(", ")", "\n", LV_SYMBOL_DOWN, "\\", "\"", "'", ":", ";", \
       "/", "%", LV_SYMBOL_BACKSPACE, "\n", "ABC", "<", " ", ">"
 
 // q w e r t y u i o p / a s d f g h j k l / UP z x c v b n m <- / 1# , _ .
@@ -56,15 +57,15 @@
       KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
       KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
       KB_KEY, KB_SHIFT, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
-      KB_BACKSPACE, KB_MODE, KB_KEY, KB_SPACE, KB_KEY
+      KB_BACKSPACE, KB_MODE, KB_KEY, KB_SPACE3, KB_KEY
 
 // Symbols pages (4 rows each, identical sizes): p1 1..0 / ~`|^={}[]* / ?123 \"':;! <- / ABC< >
 // p2 1..0 / @#$_%-+()! / ?123 *"':;/ <- / ABC< >
 #define KB_CTRL_SPEC                                                        \
       KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
       KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
-      KB_KEY, KB_KEY, KB_MODE, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
-      KB_KEY, KB_BACKSPACE, KB_MODE, KB_KEY, KB_SPACE, KB_KEY
+      KB_KEY, KB_MODE, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
+      KB_BACKSPACE, KB_MODE, KB_KEY, KB_SPACE3, KB_KEY
 
 
 static const char *const compact_kb_map_lc[] = {KB_ROWS_LC, LV_SYMBOL_OK, ""};
@@ -382,6 +383,13 @@ static void scan_kb_event_cb(lv_event_t *e) {
    * map, bottom-left where 1# sits in alpha maps) returns to
    * lower-case alpha. */
   if (txt && strcmp(txt, LV_SYMBOL_UP) == 0) {
+    if (lv_keyboard_get_mode(kb) == LV_KEYBOARD_MODE_SPECIAL) {
+      kb_shift_once = false;
+      kb_caps_lock = false;
+      lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_USER_1);
+      kb_apply_caps_style(kb);
+      return;
+    }
     kb_shift_once = true;
     kb_last_shift_tick = lv_tick_get();
     lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_TEXT_UPPER);
@@ -389,6 +397,13 @@ static void scan_kb_event_cb(lv_event_t *e) {
     return;
   }
   if (txt && strcmp(txt, LV_SYMBOL_DOWN) == 0) {
+    if (lv_keyboard_get_mode(kb) == LV_KEYBOARD_MODE_USER_1) {
+      kb_shift_once = false;
+      kb_caps_lock = false;
+      lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_SPECIAL);
+      kb_apply_caps_style(kb);
+      return;
+    }
     /* Second shift tap within 400 ms of the first: caps-lock
      * (stay upper, shift button drawn filled/bold via CHECKED). */
     if (kb_shift_once && !kb_caps_lock &&
@@ -407,19 +422,6 @@ static void scan_kb_event_cb(lv_event_t *e) {
     kb_shift_once = false;
     kb_caps_lock = false;
     lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_TEXT_LOWER);
-    kb_apply_caps_style(kb);
-    return;
-  }
-  /* Symbol page toggle at the shift position (both pages are
-   * 4 rows so the keyboard height never changes): ?123 toggles
-   * between page 1 (SPECIAL) and page 2 (USER_1), same label and
-   * position on both pages. */
-  if (txt && strcmp(txt, "?123") == 0) {
-    kb_shift_once = false;
-    kb_caps_lock = false;
-    lv_keyboard_set_mode(kb, lv_keyboard_get_mode(kb) == LV_KEYBOARD_MODE_SPECIAL
-                                 ? LV_KEYBOARD_MODE_USER_1
-                                 : LV_KEYBOARD_MODE_SPECIAL);
     kb_apply_caps_style(kb);
     return;
   }
