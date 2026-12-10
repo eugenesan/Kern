@@ -113,6 +113,66 @@ int crypto_sha256(const uint8_t *data, size_t data_len, uint8_t *hash_out) {
              : CRYPTO_ERR_INTERNAL;
 }
 
+_Static_assert(sizeof(psa_hash_operation_t) <=
+                   sizeof(((crypto_sha256_ctx_t *)0)->opaque_),
+               "crypto_sha256_ctx_t opaque storage too small for "
+               "psa_hash_operation_t");
+
+static psa_hash_operation_t *sha256_op(crypto_sha256_ctx_t *ctx) {
+  return (psa_hash_operation_t *)ctx->opaque_;
+}
+
+int crypto_sha256_begin(crypto_sha256_ctx_t *ctx) {
+  if (!ctx) {
+    return CRYPTO_ERR_INVALID_ARG;
+  }
+  /* (Re)initialise wholesale: callers need not zero the context first,
+   * and a fresh setup on a zeroed operation is always well-defined. */
+  memset(ctx, 0, sizeof(*ctx));
+  if (!ensure_psa_init()) {
+    return CRYPTO_ERR_INTERNAL;
+  }
+  if (psa_hash_setup(sha256_op(ctx), PSA_ALG_SHA_256) != PSA_SUCCESS) {
+    return CRYPTO_ERR_INTERNAL;
+  }
+  ctx->active_ = 1;
+  return CRYPTO_OK;
+}
+
+int crypto_sha256_update(crypto_sha256_ctx_t *ctx, const uint8_t *data,
+                         size_t data_len) {
+  if (!ctx || !ctx->active_ || (!data && data_len > 0)) {
+    return CRYPTO_ERR_INVALID_ARG;
+  }
+  if (data_len == 0) {
+    return CRYPTO_OK;
+  }
+  return psa_hash_update(sha256_op(ctx), data, data_len) == PSA_SUCCESS
+             ? CRYPTO_OK
+             : CRYPTO_ERR_INTERNAL;
+}
+
+int crypto_sha256_finish(crypto_sha256_ctx_t *ctx,
+                         uint8_t hash_out[CRYPTO_SHA256_SIZE]) {
+  if (!ctx || !ctx->active_ || !hash_out) {
+    return CRYPTO_ERR_INVALID_ARG;
+  }
+  size_t hash_len = 0;
+  psa_status_t st =
+      psa_hash_finish(sha256_op(ctx), hash_out, CRYPTO_SHA256_SIZE, &hash_len);
+  ctx->active_ = 0;
+  return (st == PSA_SUCCESS && hash_len == CRYPTO_SHA256_SIZE)
+             ? CRYPTO_OK
+             : CRYPTO_ERR_INTERNAL;
+}
+
+void crypto_sha256_abort(crypto_sha256_ctx_t *ctx) {
+  if (ctx && ctx->active_) {
+    psa_hash_abort(sha256_op(ctx));
+    ctx->active_ = 0;
+  }
+}
+
 /* --- AES-256-ECB --- */
 
 int crypto_aes_ecb_encrypt(const uint8_t key[CRYPTO_AES_KEY_SIZE],
