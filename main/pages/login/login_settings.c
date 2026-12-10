@@ -6,9 +6,11 @@
 #include "../../ui/dropdown_page.h"
 #include "../../ui/input_helpers.h"
 #include "../../ui/menu.h"
+#include "../../ui/nav.h"
 #include "../../ui/session.h"
 #include "../../ui/theme_widgets.h"
 #include "../../utils/session_cleanup.h"
+#include "../seedkeeper/seedkeeper_hub.h"
 #include "../settings/firmware_update.h"
 #include "../settings/self_test_page.h"
 #include "security_settings.h"
@@ -162,6 +164,12 @@ static void self_test_cb(void) {
   self_test_page_show();
 }
 
+// ── SeedKeeper ──
+
+UI_NAV_SIMPLE_OPS(seedkeeper_hub_ops, seedkeeper_hub_page);
+
+static void seedkeeper_cb(void) { ui_nav_push(&seedkeeper_hub_ops, NULL); }
+
 // ── Category menu callbacks ──
 
 static void brightness_cb(void) { show_brightness_page(); }
@@ -192,6 +200,7 @@ void login_settings_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
   ui_menu_add_entry(settings_menu, "Screensaver", screensaver_cb);
   ui_menu_add_entry(settings_menu, "Firmware Update", firmware_update_cb);
   ui_menu_add_entry(settings_menu, "Self Test", self_test_cb);
+  ui_menu_add_entry(settings_menu, "SeedKeeper", seedkeeper_cb);
 }
 
 void login_settings_page_show(void) { ui_menu_show(settings_menu); }
@@ -200,6 +209,7 @@ void login_settings_page_hide(void) { ui_menu_hide(settings_menu); }
 
 void login_settings_page_destroy(void) {
   session_cleanup_unregister(login_settings_page_destroy);
+  seedkeeper_hub_page_destroy();
   security_settings_page_destroy();
   self_test_page_destroy();
   destroy_brightness_page();

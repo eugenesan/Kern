@@ -5,6 +5,7 @@
 #include "../../core/storage.h"
 #include "../../ui/assets/icons.h"
 #include "../../ui/menu.h"
+#include "../../ui/nav.h"
 #include "../../ui/theme_widgets.h"
 #include "../../utils/session_cleanup.h"
 #include "../home/home.h"
@@ -12,6 +13,7 @@
 #include "../shared/key_confirmation.h"
 #include "../shared/mnemonic_editor.h"
 #include "../shared/qr_scanner.h"
+#include "load_seedkeeper.h"
 #include "load_storage.h"
 #include "manual_input.h"
 #include "word_numbers_input.h"
@@ -114,6 +116,36 @@ static void success_from_manual_input_cb(void) {
   load_menu_page_destroy();
   home_page_create(lv_screen_active());
   home_page_show();
+}
+
+/* The SeedKeeper load flow is a nav child: its return callback is
+ * ui_nav_pop (passed by the nav stack), and success unwinds to the root
+ * before home is created, like the other login flows. */
+/* Success from the card flow: unwind the nav stack (the load page is
+ * already destroyed by the flow's success callback), then replace the
+ * login screen with home. */
+static void success_from_seedkeeper_cb(void) {
+  key_confirmation_page_destroy();
+  ui_nav_pop_to_root();
+  load_menu_page_destroy();
+  home_page_create(lv_screen_active());
+  home_page_show();
+}
+
+static void load_seedkeeper_nav_create(lv_obj_t *parent,
+                                       void (*return_cb)(void), void *arg) {
+  (void)arg;
+  load_seedkeeper_page_create(parent, return_cb, success_from_seedkeeper_cb);
+}
+static const ui_page_ops_t load_seedkeeper_ops = {
+    .create = load_seedkeeper_nav_create,
+    .show = load_seedkeeper_page_show,
+    .hide = load_seedkeeper_page_hide,
+    .destroy = load_seedkeeper_page_destroy,
+};
+
+static void from_seedkeeper_cb(void) {
+  ui_nav_push(&load_seedkeeper_ops, NULL);
 }
 
 static void from_qr_code_cb(void) {
@@ -226,6 +258,8 @@ void load_menu_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
 
   ui_menu_add_entry_with_icon(load_menu, ICON_QR_CODE, "From QR Code",
                               from_qr_code_cb);
+  ui_menu_add_entry_with_icon(load_menu, ICON_KEY, "From SeedKeeper",
+                              from_seedkeeper_cb);
   ui_menu_add_entry_with_icon(load_menu, LV_SYMBOL_KEYBOARD,
                               "From Manual Input", from_manual_input_cb);
   ui_menu_add_entry_with_icon(load_menu, LV_SYMBOL_DRIVE, "From Flash",
@@ -242,6 +276,7 @@ void load_menu_page_hide(void) { ui_menu_hide(load_menu); }
 void load_menu_page_destroy(void) {
   session_cleanup_unregister(load_menu_page_destroy);
   destroy_manual_method_menu();
+  load_seedkeeper_page_destroy();
   if (load_menu) {
     ui_menu_destroy(load_menu);
     load_menu = NULL;
