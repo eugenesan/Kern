@@ -8,7 +8,7 @@
 #include "nfc.h"
 #include "nfc_backend.h"
 
-#if !defined(KERN_NFC_BACKEND_PN532)
+#if !defined(KERN_NFC_BACKEND_PN532) && !defined(KERN_NFC_BACKEND_PCSC)
 /* No backend linked (KERN_NFC_BACKEND_NONE): every operation fails
  * cleanly so callers surface "NFC device unavailable". */
 static int null_open(kern_nfc_t *r) {
@@ -50,11 +50,13 @@ static const kern_nfc_reader_ops_t null_ops = {
     .reset_cancel = null_noop,
     .close = null_void,
 };
-#endif /* !KERN_NFC_BACKEND_PN532 */
+#endif /* no backend defined */
 
 static const kern_nfc_reader_ops_t *selected_backend(void) {
 #if defined(KERN_NFC_BACKEND_PN532)
   return &kern_nfc_pn532_ops;
+#elif defined(KERN_NFC_BACKEND_PCSC)
+  return &kern_nfc_pcsc_ops;
 #else
   return &null_ops;
 #endif
