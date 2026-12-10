@@ -137,7 +137,7 @@ ui_keyboard_t *ui_keyboard_create(lv_obj_t *parent, const char *title,
   lv_obj_set_size(kb->suggest_row, LV_PCT(100), theme_chip_height());
   lv_obj_set_flex_flow(kb->suggest_row, LV_FLEX_FLOW_ROW);
   lv_obj_set_style_pad_all(kb->suggest_row, 0, 0);
-  lv_obj_set_style_pad_column(kb->suggest_row, theme_small_padding(), 0);
+  lv_obj_set_style_pad_column(kb->suggest_row, theme_key_gap(), 0);
   lv_obj_set_style_border_width(kb->suggest_row, 0, 0);
   theme_apply_transparent_container(kb->suggest_row);
   lv_obj_add_flag(kb->suggest_row, LV_OBJ_FLAG_HIDDEN);
@@ -279,12 +279,13 @@ void ui_keyboard_set_suggestions(ui_keyboard_t *kb, const char *const *words,
     lv_obj_t *btn = lv_btn_create(row);
     lv_obj_set_height(btn, LV_PCT(100));
     theme_apply_touch_button(btn, false);
-    lv_obj_set_style_pad_all(btn, theme_key_gap(), 0);
+    lv_obj_set_style_pad_all(btn, 0, 0);
+    lv_obj_set_style_border_width(btn, 0, 0);
     lv_obj_add_event_cb(btn, suggestion_chip_cb, LV_EVENT_CLICKED, kb);
 
     lv_obj_t *label = lv_label_create(btn);
     lv_label_set_text(label, words[i]);
-    lv_obj_set_style_text_font(label, theme_font_medium(), 0);
+    lv_obj_set_style_text_font(label, theme_font_small(), 0);
     lv_obj_set_style_text_color(label, primary_color(), 0);
     lv_obj_center(label);
   }

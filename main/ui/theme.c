@@ -90,7 +90,7 @@ void theme_init(void) {
   font_medium = *medium.text;
   font_medium.fallback = medium.icon;
 
-  sz_chip_height = (int)lv_font_get_line_height(&font_medium) + 2 * sz_key_gap;
+  sz_chip_height = (int)lv_font_get_line_height(&font_small) + 2 * sz_key_gap;
 
   /* Large = next baked size above this board's medium, so the
    * enlargement ratio holds on small panels too (fixed 48px would

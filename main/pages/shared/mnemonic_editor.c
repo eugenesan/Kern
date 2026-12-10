@@ -42,9 +42,6 @@ static struct {
   lv_obj_t *fingerprint_label;
   ui_keyboard_t *keyboard;
   lv_obj_t *entered_panel;
-  int32_t chip_press_x;
-  int32_t chip_press_y;
-  bool chip_swipe_done;
   ui_menu_t *current_menu;
 
   void (*return_callback)(void);
@@ -361,10 +358,6 @@ static void keyboard_back_btn_cb(lv_event_t *e) {
 /* ---------- Entered-words panel (above the edit line) ---------- */
 
 static void entered_chip_clicked_cb(lv_event_t *e) {
-  if (s.chip_swipe_done) {
-    s.chip_swipe_done = false;
-    return;
-  }
   int idx = (int)(intptr_t)lv_event_get_user_data(e);
   /* Second tap on the selected word inserts an empty word before
    * it and starts editing the inserted slot. */
@@ -375,36 +368,12 @@ static void entered_chip_clicked_cb(lv_event_t *e) {
   jump_to_word(idx);
 }
 
-/* Horizontal swipe on a word removes it from the list.
- * LVGL gesture recognition is compiled out, so detect the swipe
- * from press motion: horizontal displacement past half the
- * minimum touch size, dominant over vertical motion (vertical
- * drags still scroll the panel). */
-static void entered_chip_pressed_cb(lv_event_t *e) {
-  lv_point_t pt;
-  (void)e;
-  lv_indev_get_point(lv_indev_active(), &pt);
-  s.chip_press_x = pt.x;
-  s.chip_press_y = pt.y;
-  s.chip_swipe_done = false;
-}
-
-static void entered_chip_pressing_cb(lv_event_t *e) {
-  lv_point_t pt;
-  int32_t dx, dy, thresh;
-
-  if (s.chip_swipe_done)
-    return;
-  lv_indev_get_point(lv_indev_active(), &pt);
-  dx = pt.x - s.chip_press_x;
-  dy = pt.y - s.chip_press_y;
-  thresh = theme_min_touch_size() / 2;
-  if ((dx > thresh || dx < -thresh) &&
-      (dx > dy * 2 || dx < dy * -2)) {
-    s.chip_swipe_done = true;
-    jump_to_word((int)(intptr_t)lv_event_get_user_data(e));
-    delete_current_word();
-  }
+/* Long-press on a word removes it from the list.  (Long-press
+ * rather than swipe: slower touch panels may not register fast
+ * swipes reliably.) */
+static void entered_chip_long_cb(lv_event_t *e) {
+  jump_to_word((int)(intptr_t)lv_event_get_user_data(e));
+  delete_current_word();
 }
 
 static void create_entered_panel(void) {
@@ -419,23 +388,24 @@ static void create_entered_panel(void) {
   lv_obj_set_scroll_dir(s.entered_panel, LV_DIR_VER);
   lv_obj_set_scrollbar_mode(s.entered_panel, LV_SCROLLBAR_MODE_OFF);
 
-  lv_obj_align_to(s.entered_panel, ui_keyboard_get_input_obj(s.keyboard),
-                  LV_ALIGN_OUT_TOP_MID, 0, -theme_default_padding());
-
-  /* Up to 6 lines (24 words at 4 per line), never into the title. */
+  /* Fill the whole gap between title and edit line, anchored
+   * below the title (set height before aligning so the panel can
+   * never grow down over the edit line).  Content scrolls when
+   * it exceeds the gap. */
   lv_obj_update_layout(s.screen);
   lv_obj_t *input = ui_keyboard_get_input_obj(s.keyboard);
   int32_t chip_h = theme_chip_height();
   int32_t gap = lv_obj_get_y(input) - theme_default_padding() -
                 (lv_obj_get_y(s.keyboard->title_label) +
                  lv_obj_get_height(s.keyboard->title_label));
-  int32_t want = chip_h * 6 + theme_key_gap() * 7;
 
   if (gap < chip_h) {
     lv_obj_add_flag(s.entered_panel, LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_height(s.entered_panel, 0);
   } else {
-    lv_obj_set_height(s.entered_panel, gap < want ? gap : want);
+    lv_obj_set_height(s.entered_panel, gap);
+    lv_obj_align_to(s.entered_panel, s.keyboard->title_label,
+                    LV_ALIGN_OUT_BOTTOM_MID, 0, theme_default_padding());
   }
 }
 
@@ -450,20 +420,19 @@ static void refresh_entered_panel(void) {
     lv_obj_t *btn = lv_btn_create(s.entered_panel);
     lv_obj_set_height(btn, theme_chip_height());
     theme_apply_touch_button(btn, false);
-    lv_obj_set_style_pad_all(btn, theme_key_gap(), 0);
+    lv_obj_set_style_pad_all(btn, 0, 0);
+    lv_obj_set_style_border_width(btn, 0, 0);
     bool highlighted = i == s.editing_word_index;
     if (highlighted)
       lv_obj_set_style_bg_color(btn, highlight_color(), 0);
     lv_obj_add_event_cb(btn, entered_chip_clicked_cb, LV_EVENT_CLICKED,
                         (void *)(intptr_t)i);
-    lv_obj_add_event_cb(btn, entered_chip_pressed_cb, LV_EVENT_PRESSED,
-                        (void *)(intptr_t)i);
-    lv_obj_add_event_cb(btn, entered_chip_pressing_cb, LV_EVENT_PRESSING,
+    lv_obj_add_event_cb(btn, entered_chip_long_cb, LV_EVENT_LONG_PRESSED,
                         (void *)(intptr_t)i);
 
     lv_obj_t *label = lv_label_create(btn);
     lv_label_set_text(label, s.entered_words[i][0] ? s.entered_words[i] : "_ _");
-    lv_obj_set_style_text_font(label, theme_font_medium(), 0);
+    lv_obj_set_style_text_font(label, theme_font_small(), 0);
     lv_obj_set_style_text_color(label,
                                 highlighted ? bg_color() : primary_color(), 0);
     lv_obj_center(label);
@@ -696,7 +665,7 @@ static lv_obj_t *create_word_button(lv_obj_t *parent, int index, int height,
   lv_label_set_text(label, text);
   secure_memzero(text, sizeof(text));
   lv_obj_align(label, LV_ALIGN_LEFT_MID, -10, 0);
-  lv_obj_set_style_text_font(label, theme_font_medium(), 0);
+  lv_obj_set_style_text_font(label, theme_font_small(), 0);
   lv_obj_set_style_text_color(label, primary_color(), 0);
 
   s.word_labels[index] = label;

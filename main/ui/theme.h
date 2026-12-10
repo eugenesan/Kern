@@ -61,9 +61,10 @@ int theme_corner_button_height(void);
 int theme_small_padding(void);
 int theme_logo_size(void);
 int theme_key_gap(void);
-/* Minimal chip height for word chips in hint/entered lists: medium
- * font line + key-gap padding top/bottom.  Same scale as keyboard
- * text, tight margins so many words fit per line. */
+/* Minimal chip height for word chips in hint/entered lists: small
+ * font line + key-gap padding top/bottom.  Small font (one step
+ * below keyboard text) so 24 words fit 4-per-line even on the
+ * smallest panels; tight margins save the remaining space. */
 int theme_chip_height(void);
 int theme_slider_height(void);
 // Knob padding that grows the knob to min_touch size; also the knob's
