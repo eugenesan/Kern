@@ -41,6 +41,9 @@ static struct {
   lv_obj_t *ur_progress_indicator;
   int ur_progress_bar_inner_width;
   void (*return_callback)(void);
+  // The tap that opened the page is released over it; it must not count as
+  // a tap on the preview.
+  uint32_t page_opened_at;
 
   lv_img_dsc_t img_refresh_dsc;
   lv_timer_t *completion_timer;
@@ -250,7 +253,29 @@ static void completion_timer_cb(lv_timer_t *timer) {
   }
 }
 
+/* A tap focuses, the way every phone camera does it.  Leaving the page is
+ * the back arrow's job now, so the two do not fight over the same touch. */
 static void touch_event_cb(lv_event_t *e) {
+  (void)e;
+  if (s.closing || s.settings_overlay)
+    return;
+  if (lv_tick_elaps(s.page_opened_at) < 500)
+    return;
+  (void)app_video_refocus();
+}
+
+/* The manual exposure strip at the bottom of the preview. */
+static void exposure_down_cb(lv_event_t *e) {
+  (void)e;
+  (void)app_video_adjust_exposure(-0x100);
+}
+
+static void exposure_up_cb(lv_event_t *e) {
+  (void)e;
+  (void)app_video_adjust_exposure(0x100);
+}
+
+static void back_btn_cb(lv_event_t *e) {
   (void)e;
   if (s.closing || s.settings_overlay)
     return;
@@ -382,6 +407,7 @@ void qr_scanner_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
 
   memset(&s, 0, sizeof(s));
   s.return_callback = return_cb;
+  s.page_opened_at = lv_tick_get();
 
   if (!app_video_is_ready()) {
     dialog_show_error_timeout("Camera not available", s.return_callback, 0);
@@ -428,6 +454,33 @@ void qr_scanner_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
   theme_apply_label(title_label, true);
   lv_obj_align(title_label, LV_ALIGN_TOP_MID, 0, 8);
 
+  /* Leaving the page is the back arrow's job: a tap on the preview
+   * focuses now, as it does on every phone camera. */
+  ui_create_back_button(s.screen, back_btn_cb);
+
+  lv_obj_t *hint = theme_create_label(s.screen, "Tap to focus", false);
+  theme_apply_label(hint, true);
+  lv_obj_align(hint, LV_ALIGN_BOTTOM_MID, 0, -170);
+
+  /* The manual exposure strip: the picture is often too dark or too
+   * bright for the auto-exposure to get right on its own. */
+  lv_obj_t *exp_bar = lv_obj_create(s.screen);
+  lv_obj_remove_style_all(exp_bar);
+  lv_obj_set_size(exp_bar, LV_PCT(60), 110);
+  lv_obj_align(exp_bar, LV_ALIGN_BOTTOM_MID, 0, -40);
+  lv_obj_set_flex_flow(exp_bar, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(exp_bar, LV_FLEX_ALIGN_SPACE_EVENLY,
+                        LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_clear_flag(exp_bar, LV_OBJ_FLAG_SCROLLABLE);
+
+  lv_obj_t *exp_down = theme_create_button(exp_bar, LV_SYMBOL_MINUS, true);
+  lv_obj_set_size(exp_down, 200, 100);
+  lv_obj_add_event_cb(exp_down, exposure_down_cb, LV_EVENT_CLICKED, NULL);
+
+  lv_obj_t *exp_up = theme_create_button(exp_bar, LV_SYMBOL_PLUS, true);
+  lv_obj_set_size(exp_up, 200, 100);
+  lv_obj_add_event_cb(exp_up, exposure_up_cb, LV_EVENT_CLICKED, NULL);
+
   if (s.has_ae_control || s.has_focus_motor) {
     lv_obj_t *settings_btn =
         ui_create_settings_button(s.screen, settings_btn_cb);
@@ -435,11 +488,12 @@ void qr_scanner_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
     lv_obj_set_style_bg_color(settings_btn, bg_color(), 0);
   }
 
+  bool gray = app_video_get_format() == APP_VIDEO_FMT_GREY;
   s.img_refresh_dsc = (lv_img_dsc_t){
-      .header = {.cf = LV_COLOR_FORMAT_RGB565,
+      .header = {.cf = gray ? LV_COLOR_FORMAT_L8 : LV_COLOR_FORMAT_RGB565,
                  .w = geom.preview_size,
                  .h = geom.preview_size},
-      .data_size = geom.preview_size * geom.preview_size * 2,
+      .data_size = geom.preview_size * geom.preview_size * (gray ? 1 : 2),
       .data = NULL,
   };
 
@@ -452,8 +506,13 @@ void qr_scanner_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
   // sensor device only once streaming).
   if (s.has_ae_control)
     app_video_set_ae_target(settings_get_ae_target());
-  if (s.has_focus_motor)
-    app_video_set_focus(settings_get_focus_position());
+  if (s.has_focus_motor) {
+    // A fixed lens position switches the autofocus sweep off in camd, so
+    // the page could open on whatever step the Focus slider last left
+    // behind.  Release it: the lens stays where the camera focused it, and
+    // a tap or the slider overrides it again.
+    app_video_auto_focus();
+  }
 
   s.completion_timer =
       lv_timer_create(completion_timer_cb, UI_UPDATE_INTERVAL_MS, NULL);
