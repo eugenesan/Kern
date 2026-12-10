@@ -1,0 +1,22 @@
+menu "Kern NFC"
+
+    choice KERN_NFC_BACKEND
+        prompt "NFC reader backend"
+        default KERN_NFC_BACKEND_PN532
+
+        config KERN_NFC_BACKEND_PN532
+            bool "PN532 over I2C (reference stub)"
+            help
+                PN532 is a full ISO14443-4 reader.  The backend in this tree
+                is a documented stub; fill in the I2C command layer and
+                InListPassiveTarget/InDataExchange to use it.
+
+        config KERN_NFC_BACKEND_NONE
+            bool "No reader (SeedKeeper pages report NFC unavailable)"
+            help
+                Build without an NFC frontend.  Card operations fail
+                cleanly with an unavailable error.
+
+    endchoice
+
+endmenu
