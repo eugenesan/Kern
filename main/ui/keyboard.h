@@ -53,13 +53,6 @@ typedef void (*ui_keyboard_callback_t)(char key);
 // current prefix, e.g. BIP39 completions).
 typedef void (*ui_keyboard_suggestion_cb_t)(const char *word);
 
-// Tool-row action ids (ui_keyboard_set_tool_cb).
-#define UI_KB_TOOL_CANCEL 1
-#define UI_KB_TOOL_DELETE 2
-
-// Callback for tool-row button taps (Cancel / Delete).
-typedef void (*ui_keyboard_tool_cb_t)(int tool_id);
-
 // Keyboard structure
 typedef struct {
   lv_obj_t *container;
@@ -67,11 +60,8 @@ typedef struct {
   lv_obj_t *title_label;
   lv_obj_t *input_label;
   lv_obj_t *suggest_row;
-  lv_obj_t *tool_row;
-  lv_obj_t *validity_label;
   ui_keyboard_callback_t callback;
   ui_keyboard_suggestion_cb_t suggestion_cb;
-  ui_keyboard_tool_cb_t tool_cb;
   bool enabled_keys[UI_KB_KEY_COUNT]; // Revert to simple bool array
 } ui_keyboard_t;
 
@@ -145,20 +135,6 @@ void ui_keyboard_set_suggestion_cb(ui_keyboard_t *kb,
  */
 void ui_keyboard_set_suggestions(ui_keyboard_t *kb, const char *const *words,
                                  int count);
-
-/**
- * @brief Register the tool-row callback.  While registered the
- * keyboard shows a Cancel/Delete tool row with a validity label
- * above the suggestion strip; NULL hides the row.
- */
-void ui_keyboard_set_tool_cb(ui_keyboard_t *kb, ui_keyboard_tool_cb_t callback);
-
-/**
- * @brief Set the tool-row validity indicator text/color (e.g. seed
- * validation state).  Empty text clears the indicator.
- */
-void ui_keyboard_set_validity(ui_keyboard_t *kb, const char *text,
-                              lv_color_t color);
 
 /**
  * @brief The input (edit-line) label object, for anchoring page

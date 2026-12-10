@@ -42,6 +42,9 @@ static struct {
   lv_obj_t *fingerprint_label;
   ui_keyboard_t *keyboard;
   lv_obj_t *entered_panel;
+  int32_t chip_press_x;
+  int32_t chip_press_y;
+  bool chip_swipe_done;
   ui_menu_t *current_menu;
 
   void (*return_callback)(void);
@@ -83,9 +86,8 @@ static void update_word_label(int index);
 static void jump_to_word(int index);
 static void cancel_edit(void);
 static void delete_current_word(void);
-static void tool_cb(int tool_id);
 static void refresh_entered_panel(void);
-static void update_validity(void);
+static void insert_empty_before(int index);
 static bool is_checksum_valid(void);
 static bool recalculate_last_word(void);
 static void update_checksum_ui(void);
@@ -349,7 +351,6 @@ static void update_keyboard_state(void) {
     ui_keyboard_set_suggestions(s.keyboard, NULL, 0);
 
   refresh_entered_panel();
-  update_validity();
 }
 
 static void keyboard_back_btn_cb(lv_event_t *e) {
@@ -360,21 +361,59 @@ static void keyboard_back_btn_cb(lv_event_t *e) {
 /* ---------- Entered-words panel (above the edit line) ---------- */
 
 static void entered_chip_clicked_cb(lv_event_t *e) {
-  jump_to_word((int)(intptr_t)lv_event_get_user_data(e));
+  if (s.chip_swipe_done) {
+    s.chip_swipe_done = false;
+    return;
+  }
+  int idx = (int)(intptr_t)lv_event_get_user_data(e);
+  /* Second tap on the selected word inserts an empty word before
+   * it and starts editing the inserted slot. */
+  if (idx == s.editing_word_index) {
+    insert_empty_before(idx);
+    return;
+  }
+  jump_to_word(idx);
 }
 
-static void entered_chip_long_cb(lv_event_t *e) {
-  jump_to_word((int)(intptr_t)lv_event_get_user_data(e));
-  delete_current_word();
+/* Horizontal swipe on a word removes it from the list.
+ * LVGL gesture recognition is compiled out, so detect the swipe
+ * from press motion: horizontal displacement past half the
+ * minimum touch size, dominant over vertical motion (vertical
+ * drags still scroll the panel). */
+static void entered_chip_pressed_cb(lv_event_t *e) {
+  lv_point_t pt;
+  (void)e;
+  lv_indev_get_point(lv_indev_active(), &pt);
+  s.chip_press_x = pt.x;
+  s.chip_press_y = pt.y;
+  s.chip_swipe_done = false;
+}
+
+static void entered_chip_pressing_cb(lv_event_t *e) {
+  lv_point_t pt;
+  int32_t dx, dy, thresh;
+
+  if (s.chip_swipe_done)
+    return;
+  lv_indev_get_point(lv_indev_active(), &pt);
+  dx = pt.x - s.chip_press_x;
+  dy = pt.y - s.chip_press_y;
+  thresh = theme_min_touch_size() / 2;
+  if ((dx > thresh || dx < -thresh) &&
+      (dx > dy * 2 || dx < dy * -2)) {
+    s.chip_swipe_done = true;
+    jump_to_word((int)(intptr_t)lv_event_get_user_data(e));
+    delete_current_word();
+  }
 }
 
 static void create_entered_panel(void) {
   s.entered_panel = lv_obj_create(s.screen);
   lv_obj_set_width(s.entered_panel, LV_PCT(96));
   lv_obj_set_flex_flow(s.entered_panel, LV_FLEX_FLOW_ROW_WRAP);
-  lv_obj_set_style_pad_all(s.entered_panel, theme_small_padding(), 0);
-  lv_obj_set_style_pad_column(s.entered_panel, theme_small_padding(), 0);
-  lv_obj_set_style_pad_row(s.entered_panel, theme_small_padding(), 0);
+  lv_obj_set_style_pad_all(s.entered_panel, theme_key_gap(), 0);
+  lv_obj_set_style_pad_column(s.entered_panel, theme_key_gap(), 0);
+  lv_obj_set_style_pad_row(s.entered_panel, theme_key_gap(), 0);
   lv_obj_set_style_border_width(s.entered_panel, 0, 0);
   theme_apply_transparent_container(s.entered_panel);
   lv_obj_set_scroll_dir(s.entered_panel, LV_DIR_VER);
@@ -383,14 +422,14 @@ static void create_entered_panel(void) {
   lv_obj_align_to(s.entered_panel, ui_keyboard_get_input_obj(s.keyboard),
                   LV_ALIGN_OUT_TOP_MID, 0, -theme_default_padding());
 
-  /* At most 3 lines, and never into the title zone. */
+  /* Up to 6 lines (24 words at 4 per line), never into the title. */
   lv_obj_update_layout(s.screen);
   lv_obj_t *input = ui_keyboard_get_input_obj(s.keyboard);
-  int32_t chip_h = theme_corner_button_height();
+  int32_t chip_h = theme_chip_height();
   int32_t gap = lv_obj_get_y(input) - theme_default_padding() -
                 (lv_obj_get_y(s.keyboard->title_label) +
                  lv_obj_get_height(s.keyboard->title_label));
-  int32_t want = chip_h * 3 + theme_small_padding() * 4;
+  int32_t want = chip_h * 6 + theme_key_gap() * 7;
 
   if (gap < chip_h) {
     lv_obj_add_flag(s.entered_panel, LV_OBJ_FLAG_HIDDEN);
@@ -408,44 +447,54 @@ static void refresh_entered_panel(void) {
     lv_obj_del(lv_obj_get_child(s.entered_panel, 0));
 
   for (int i = 0; i < s.total_words; i++) {
-    char text[24];
-    snprintf(text, sizeof(text), "%d. %s", i + 1, s.entered_words[i]);
-
     lv_obj_t *btn = lv_btn_create(s.entered_panel);
-    lv_obj_set_height(btn, theme_corner_button_height());
+    lv_obj_set_height(btn, theme_chip_height());
     theme_apply_touch_button(btn, false);
+    lv_obj_set_style_pad_all(btn, theme_key_gap(), 0);
     bool highlighted = i == s.editing_word_index;
     if (highlighted)
       lv_obj_set_style_bg_color(btn, highlight_color(), 0);
     lv_obj_add_event_cb(btn, entered_chip_clicked_cb, LV_EVENT_CLICKED,
                         (void *)(intptr_t)i);
-    lv_obj_add_event_cb(btn, entered_chip_long_cb, LV_EVENT_LONG_PRESSED,
+    lv_obj_add_event_cb(btn, entered_chip_pressed_cb, LV_EVENT_PRESSED,
+                        (void *)(intptr_t)i);
+    lv_obj_add_event_cb(btn, entered_chip_pressing_cb, LV_EVENT_PRESSING,
                         (void *)(intptr_t)i);
 
     lv_obj_t *label = lv_label_create(btn);
-    lv_label_set_text(label, text);
-    lv_obj_set_style_text_font(label, theme_font_small(), 0);
+    lv_label_set_text(label, s.entered_words[i][0] ? s.entered_words[i] : "_ _");
+    lv_obj_set_style_text_font(label, theme_font_medium(), 0);
     lv_obj_set_style_text_color(label,
                                 highlighted ? bg_color() : primary_color(), 0);
     lv_obj_center(label);
-    secure_memzero(text, sizeof(text));
   }
 }
 
-static void update_validity(void) {
-  if (!s.keyboard)
+/* ---------- Editing words from the panel ---------- */
+
+/* Second tap on the selected word: insert an empty word before
+ * it.  The list is fixed-length here, so later words shift right
+ * and the last word falls off (retype it into the emptied last
+ * slot via the grid).  Editing targets the inserted slot. */
+static void insert_empty_before(int index) {
+  if (index != s.editing_word_index || index < 0 ||
+      index >= s.total_words)
     return;
 
-  bool valid = true;
-  for (int i = 0; i < s.total_words && valid; i++)
-    valid = s.entered_words[i][0] != '\0';
-  if (valid)
-    valid = is_checksum_valid();
-  ui_keyboard_set_validity(s.keyboard, valid ? "valid" : "invalid",
-                           valid ? good_color() : error_color());
-}
+  for (int i = s.total_words - 1; i > index; i--)
+    snprintf(s.entered_words[i], sizeof(s.entered_words[0]), "%s",
+             s.entered_words[i - 1]);
+  secure_memzero(s.entered_words[index], sizeof(s.entered_words[0]));
+  s.fingerprint_cached = false;
+  for (int i = 0; i < s.total_words; i++)
+    update_word_label(i);
 
-/* ---------- Editing words from the panel ---------- */
+  bip39_filter_clear_last_word_cache();
+  secure_memzero(s.edit_original, sizeof(s.edit_original));
+  secure_memzero(s.current_prefix, sizeof(s.current_prefix));
+  s.prefix_len = 0;
+  update_keyboard_state();
+}
 
 /* Tap an entered word: bring it into the edit line and make it the
  * editing target.  The stored word is untouched until apply. */
@@ -493,13 +542,6 @@ static void delete_current_word(void) {
   update_keyboard_state();
 }
 
-static void tool_cb(int tool_id) {
-  if (tool_id == UI_KB_TOOL_CANCEL)
-    cancel_edit();
-  else if (tool_id == UI_KB_TOOL_DELETE)
-    delete_current_word();
-}
-
 static void show_keyboard_for_word(int index) {
   cleanup_editing_ui();
   s.current_mode = MODE_KEYBOARD_INPUT;
@@ -513,7 +555,6 @@ static void show_keyboard_for_word(int index) {
     return;
   }
   ui_keyboard_set_suggestion_cb(s.keyboard, suggestion_cb);
-  ui_keyboard_set_tool_cb(s.keyboard, tool_cb);
   snprintf(s.edit_original, sizeof(s.edit_original), "%s",
            s.entered_words[index]);
 

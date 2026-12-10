@@ -22,6 +22,7 @@ static int sz_corner_button_height;
 static int sz_small_padding;
 static int sz_logo;
 static int sz_key_gap;
+static int sz_chip_height;
 static int sz_slider_height;
 static int sz_slider_knob_pad;
 
@@ -88,6 +89,8 @@ void theme_init(void) {
 
   font_medium = *medium.text;
   font_medium.fallback = medium.icon;
+
+  sz_chip_height = (int)lv_font_get_line_height(&font_medium) + 2 * sz_key_gap;
 
   /* Large = next baked size above this board's medium, so the
    * enlargement ratio holds on small panels too (fixed 48px would
@@ -171,5 +174,6 @@ int theme_corner_button_height(void) { return sz_corner_button_height; }
 int theme_small_padding(void) { return sz_small_padding; }
 int theme_logo_size(void) { return sz_logo; }
 int theme_key_gap(void) { return sz_key_gap; }
+int theme_chip_height(void) { return sz_chip_height; }
 int theme_slider_height(void) { return sz_slider_height; }
 int theme_slider_knob_pad(void) { return sz_slider_knob_pad; }
