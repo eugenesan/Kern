@@ -122,8 +122,8 @@ ui_keyboard_t *ui_keyboard_create(lv_obj_t *parent, const char *title,
 
   kb->title_label = lv_label_create(parent);
   lv_label_set_text(kb->title_label, title ? title : "");
-  lv_obj_set_style_text_color(kb->title_label, secondary_color(), 0);
-  lv_obj_set_style_text_font(kb->title_label, theme_font_small(), 0);
+  lv_obj_set_style_text_color(kb->title_label, accent_color(), 0);
+  lv_obj_set_style_text_font(kb->title_label, theme_font_large(), 0);
   lv_obj_align(kb->title_label, LV_ALIGN_TOP_MID, 0, theme_default_padding());
 
   kb->input_label = lv_label_create(parent);
@@ -133,7 +133,13 @@ ui_keyboard_t *ui_keyboard_create(lv_obj_t *parent, const char *title,
 
   kb->btnmatrix = lv_buttonmatrix_create(parent);
   lv_buttonmatrix_set_map(kb->btnmatrix, kb_map);
-  lv_obj_set_size(kb->btnmatrix, LV_PCT(100), LV_PCT(50));
+  /* Half of what remains below the title/input zone (not a flat
+   * 50% of screen): on tall displays a flat 50% makes key rows
+   * enormous.  Three rows minimum. */
+  lv_obj_set_size(kb->btnmatrix, LV_PCT(100),
+                  theme_keyboard_height(theme_corner_button_height() +
+                                            theme_default_padding() * 2,
+                                        3));
   lv_obj_align(kb->btnmatrix, LV_ALIGN_BOTTOM_MID, 0, 0);
   theme_apply_btnmatrix(kb->btnmatrix);
   theme_set_btnmatrix_action(kb->btnmatrix, 26);
