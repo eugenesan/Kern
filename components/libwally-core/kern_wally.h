@@ -39,6 +39,12 @@ int kern_bip39_mnemonic_to_bytes(const struct words *words,
 int kern_bip39_mnemonic_to_seed512(const char *mnemonic, const char *passphrase,
                                    unsigned char *out, size_t len);
 
+/* Raw ECDH x coordinate for the SeedKeeper applet's secure channel.
+ * peer33 is a compressed public key, priv32 a 32-byte private key. */
+int kern_ecdh_raw_x(const unsigned char *peer33, size_t peer33_len,
+                    const unsigned char *priv32, size_t priv32_len,
+                    unsigned char out[32]);
+
 /* A BIP39 seed is PBKDF2-HMAC-SHA512 over 2048 iterations. A registered
  * implementation, returning 0 on success, replaces libwally's own in
  * kern_bip39_mnemonic_to_seed512; NULL restores it. Register before any
