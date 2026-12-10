@@ -708,6 +708,8 @@ static void edit_btn_cb(lv_event_t *e) {
 
 static void load_btn_cb(lv_event_t *e) {
   (void)e;
+  if (s.display_only)
+    return;
 
   char mnemonic[MAX_MNEMONIC_LEN];
   mnemonic[0] = '\0';
@@ -864,6 +866,11 @@ static void create_ui(void) {
   lv_label_set_text(s.load_label, "Load");
   lv_obj_center(s.load_label);
   theme_apply_button_label(s.load_label, false);
+  if (s.display_only) {
+    /* Created visible by default: hide now (show_word_grid also
+     * skips them in display mode). */
+    lv_obj_add_flag(s.load_btn, LV_OBJ_FLAG_HIDDEN);
+  }
 
   /* Bottom-left counterpart to Load: reopen editing at the last
    * edited word (word loaded into the edit line). */
@@ -877,6 +884,8 @@ static void create_ui(void) {
   lv_label_set_text(s.edit_label, "Edit");
   lv_obj_center(s.edit_label);
   theme_apply_button_label(s.edit_label, false);
+  if (s.display_only)
+    lv_obj_add_flag(s.edit_btn, LV_OBJ_FLAG_HIDDEN);
 
   if (!s.is_new_mnemonic)
     update_checksum_ui();
