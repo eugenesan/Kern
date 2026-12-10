@@ -38,6 +38,8 @@ static struct {
   lv_obj_t *keyboard_back_btn;
   lv_obj_t *load_btn;
   lv_obj_t *load_label;
+  lv_obj_t *edit_btn;
+  lv_obj_t *edit_label;
   lv_obj_t *header_container;
   lv_obj_t *fingerprint_label;
   ui_keyboard_t *keyboard;
@@ -51,6 +53,10 @@ static struct {
   char original_words[24][16];
   int total_words;
   int editing_word_index;
+  /* Word the Edit button reopens (last clicked/applied/jumped-to). */
+  int last_edited_index;
+  /* total_words when the grid was built (rebuild on change). */
+  int grid_total_words;
 
   /* Snapshot of the word being edited (for Cancel).  The stored
    * word is only overwritten on apply, so cancel = discard prefix. */
@@ -70,13 +76,14 @@ static struct {
 static void create_ui(void);
 static void create_word_grid(void);
 static void cleanup_editing_ui(void);
-static void show_keyboard_for_word(int index);
+static void show_keyboard_for_word(int index, bool load_word);
 static void keyboard_callback(char key);
 static void update_keyboard_state(void);
 static void filter_words_by_prefix(void);
 static void word_clicked_cb(lv_event_t *e);
 static void back_btn_cb(lv_event_t *e);
 static void load_btn_cb(lv_event_t *e);
+static void edit_btn_cb(lv_event_t *e);
 static void apply_edited_word(const char *word);
 static void suggestion_cb(const char *word);
 static void update_word_label(int index);
@@ -266,11 +273,13 @@ static void show_word_grid(void) {
   ui_show(s.word_grid_container);
   ui_show(s.grid_back_btn);
   ui_show(s.load_btn);
+  ui_show(s.edit_btn);
   ui_show(s.header_container);
-  if (s.is_new_mnemonic)
-    update_fingerprint_display();
-  else
-    update_checksum_ui();
+  /* Always refresh: load-button state, last-word colour and the
+   * fingerprint must reflect deletes/inserts done in the keyboard
+   * (previously skipped in new-mnemonic mode, leaving Load enabled
+   * with an empty word). */
+  update_checksum_ui();
 }
 
 static void hide_word_grid(void) {
@@ -278,6 +287,7 @@ static void hide_word_grid(void) {
   ui_hide(s.grid_back_btn);
   ui_hide(s.header_container);
   ui_hide(s.load_btn);
+  ui_hide(s.edit_btn);
 }
 
 static void return_to_word_grid(void) {
@@ -286,6 +296,18 @@ static void return_to_word_grid(void) {
   s.prefix_len = 0;
   secure_memzero(s.current_prefix, sizeof(s.current_prefix));
   s.current_mode = MODE_WORD_GRID;
+
+  if (s.total_words != s.grid_total_words) {
+    if (s.word_grid_container) {
+      lv_obj_del(s.word_grid_container);
+      s.word_grid_container = NULL;
+    }
+    secure_memzero(s.word_labels, sizeof(s.word_labels));
+    create_word_grid();
+    s.grid_total_words = s.total_words;
+    for (int i = 0; i < s.total_words; i++)
+      update_word_label(i);
+  }
   show_word_grid();
 }
 
@@ -295,14 +317,13 @@ static void word_clicked_cb(lv_event_t *e) {
     return;
 
   s.editing_word_index = index;
+  s.last_edited_index = index;
   bip39_filter_clear_last_word_cache();
-  // Start the replacement input empty. Keep the existing word in the grid
-  // until the user confirms a new one, but do not make them erase it first.
-  secure_memzero(s.current_prefix, sizeof(s.current_prefix));
-  s.prefix_len = 0;
-
+  // Load the existing word into the edit line (like tapping it in
+  // the entered panel): OK/back returns unchanged, a hint pick
+  // replaces it.
   hide_word_grid();
-  show_keyboard_for_word(index);
+  show_keyboard_for_word(index, true);
 }
 
 static void update_keyboard_state(void) {
@@ -442,20 +463,21 @@ static void refresh_entered_panel(void) {
 /* ---------- Editing words from the panel ---------- */
 
 /* Second tap on the selected word: insert an empty word before
- * it.  The list is fixed-length here, so later words shift right
- * and the last word falls off (retype it into the emptied last
- * slot via the grid).  Editing targets the inserted slot. */
+ * it.  The word list is variable-length: total_words grows by one
+ * (later words shift right), the grid rebuilds on return. */
 static void insert_empty_before(int index) {
   if (index != s.editing_word_index || index < 0 ||
-      index >= s.total_words)
+      index >= s.total_words || s.total_words >= 24)
     return;
 
-  for (int i = s.total_words - 1; i > index; i--)
+  for (int i = s.total_words; i > index; i--)
     snprintf(s.entered_words[i], sizeof(s.entered_words[0]), "%s",
              s.entered_words[i - 1]);
   secure_memzero(s.entered_words[index], sizeof(s.entered_words[0]));
+  s.total_words++;
+  s.last_edited_index = index;
   s.fingerprint_cached = false;
-  for (int i = 0; i < s.total_words; i++)
+  for (int i = 0; i < s.grid_total_words; i++)
     update_word_label(i);
 
   bip39_filter_clear_last_word_cache();
@@ -473,6 +495,7 @@ static void jump_to_word(int index) {
     return;
 
   s.editing_word_index = index;
+  s.last_edited_index = index;
   snprintf(s.edit_original, sizeof(s.edit_original), "%s",
            s.entered_words[index]);
   bip39_filter_clear_last_word_cache();
@@ -486,23 +509,29 @@ static void jump_to_word(int index) {
  * holds the original) and return to the grid. */
 static void cancel_edit(void) { return_to_word_grid(); }
 
-/* Delete: remove the edited word from the list; later words shift
- * up and the last slot is emptied (tap it to refill).  Editing
- * stays on the same index with a cleared edit line. */
+/* Delete: remove the edited word from the list; later words
+ * shift up and the list shrinks by one (no placeholder).  Editing
+ * stays on the same index (now holding the former next word) with
+ * a cleared edit line; the grid rebuilds on return. */
 static void delete_current_word(void) {
   int idx = s.editing_word_index;
-  if (idx < 0 || idx >= s.total_words)
+  if (idx < 0 || idx >= s.total_words || s.total_words <= 1)
     return;
 
   for (int i = idx; i + 1 < s.total_words; i++)
     snprintf(s.entered_words[i], sizeof(s.entered_words[0]), "%s",
              s.entered_words[i + 1]);
-  secure_memzero(s.entered_words[s.total_words - 1],
+  s.total_words--;
+  secure_memzero(s.entered_words[s.total_words],
                  sizeof(s.entered_words[0]));
   s.fingerprint_cached = false;
   for (int i = 0; i < s.total_words; i++)
     update_word_label(i);
 
+  if (idx >= s.total_words)
+    idx = s.total_words - 1;
+  s.editing_word_index = idx;
+  s.last_edited_index = idx;
   snprintf(s.edit_original, sizeof(s.edit_original), "%s",
            s.entered_words[idx]);
   bip39_filter_clear_last_word_cache();
@@ -511,9 +540,18 @@ static void delete_current_word(void) {
   update_keyboard_state();
 }
 
-static void show_keyboard_for_word(int index) {
+static void show_keyboard_for_word(int index, bool load_word) {
   cleanup_editing_ui();
   s.current_mode = MODE_KEYBOARD_INPUT;
+  bip39_filter_clear_last_word_cache();
+  if (load_word) {
+    strncpy(s.current_prefix, s.entered_words[index], BIP39_MAX_PREFIX_LEN);
+    s.current_prefix[BIP39_MAX_PREFIX_LEN] = '\0';
+    s.prefix_len = (int)strlen(s.current_prefix);
+  } else {
+    secure_memzero(s.current_prefix, sizeof(s.current_prefix));
+    s.prefix_len = 0;
+  }
 
   char title[32];
   snprintf(title, sizeof(title), "Word %d/%d", index + 1, s.total_words);
@@ -544,6 +582,7 @@ static void apply_edited_word(const char *word) {
       s.editing_word_index >= s.total_words)
     return;
 
+  s.last_edited_index = s.editing_word_index;
   snprintf(s.entered_words[s.editing_word_index], sizeof(s.entered_words[0]),
            "%s", word);
   s.fingerprint_cached = false;
@@ -604,6 +643,19 @@ static void return_from_key_confirmation_cb(void) {
   mnemonic_editor_page_show();
 }
 
+static void edit_btn_cb(lv_event_t *e) {
+  (void)e;
+  int index = s.last_edited_index;
+  if (index < 0 || index >= s.total_words)
+    index = 0;
+  if (s.total_words <= 0)
+    return;
+
+  s.editing_word_index = index;
+  hide_word_grid();
+  show_keyboard_for_word(index, true);
+}
+
 static void load_btn_cb(lv_event_t *e) {
   (void)e;
 
@@ -619,6 +671,7 @@ static void load_btn_cb(lv_event_t *e) {
 
   if (kern_bip39_mnemonic_validate(NULL, mnemonic) != WALLY_OK) {
     secure_memzero(mnemonic, sizeof(mnemonic));
+    dialog_show_error_timeout("Invalid mnemonic", NULL, 0);
     return;
   }
 
@@ -678,7 +731,9 @@ static void create_word_grid(void) {
   int margin_h = theme_small_padding();
   // Clear the corner back button on top and the load button at the bottom,
   // both sized proportionally to the screen, leaving a small gap each side.
-  int top_offset = theme_corner_button_height() + 2 * theme_small_padding();
+  int top_offset = theme_corner_button_height() + 2 * theme_small_padding() +
+                   lv_font_get_line_height(theme_font_small()) +
+                   theme_small_padding();
   int bottom_offset = theme_min_touch_size() + theme_default_padding();
   int grid_width = screen_width - (2 * margin_h);
   int grid_height = screen_height - top_offset - bottom_offset;
@@ -721,8 +776,14 @@ static void create_word_grid(void) {
 }
 
 static void create_ui(void) {
+  /* Title over fingerprint: a side-by-side row overflows under
+   * the corner back button on narrow panels when the fingerprint
+   * is shown. */
   s.header_container = theme_create_flex_row(s.screen);
-  lv_obj_set_style_pad_column(s.header_container, 8, 0);
+  lv_obj_set_flex_flow(s.header_container, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_flex_align(s.header_container, LV_FLEX_ALIGN_CENTER,
+                        LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_row(s.header_container, theme_small_padding(), 0);
   lv_obj_align(s.header_container, LV_ALIGN_TOP_MID, 0,
                theme_default_padding());
 
@@ -753,6 +814,19 @@ static void create_ui(void) {
   lv_label_set_text(s.load_label, "Load");
   lv_obj_center(s.load_label);
   theme_apply_button_label(s.load_label, false);
+
+  /* Bottom-left counterpart to Load: reopen editing at the last
+   * edited word (word loaded into the edit line). */
+  s.edit_btn = lv_btn_create(s.screen);
+  lv_obj_set_size(s.edit_btn, 140, theme_min_touch_size());
+  lv_obj_align(s.edit_btn, LV_ALIGN_BOTTOM_LEFT, pad / 3, -pad / 3);
+  theme_apply_touch_button(s.edit_btn, false);
+  lv_obj_add_event_cb(s.edit_btn, edit_btn_cb, LV_EVENT_CLICKED, NULL);
+
+  s.edit_label = lv_label_create(s.edit_btn);
+  lv_label_set_text(s.edit_label, "Edit");
+  lv_obj_center(s.edit_label);
+  theme_apply_button_label(s.edit_label, false);
 
   if (!s.is_new_mnemonic)
     update_checksum_ui();
@@ -786,6 +860,7 @@ void mnemonic_editor_page_create(lv_obj_t *parent, void (*return_cb)(void),
   s.current_mode = MODE_WORD_GRID;
   s.screen = theme_create_page_container(parent);
   create_ui();
+  s.grid_total_words = s.total_words;
 }
 
 void mnemonic_editor_page_show(void) {
