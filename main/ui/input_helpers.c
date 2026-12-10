@@ -25,9 +25,9 @@
 #define KB_SHIFT                                                               \
   (LV_BUTTONMATRIX_CTRL_NO_REPEAT | LV_BUTTONMATRIX_CTRL_CLICK_TRIG | 1)
 #define KB_SHIFT2                                                              \
-  (LV_BUTTONMATRIX_CTRL_NO_REPEAT | LV_BUTTONMATRIX_CTRL_CLICK_TRIG | 2)
+  (LV_BUTTONMATRIX_CTRL_NO_REPEAT | LV_BUTTONMATRIX_CTRL_CLICK_TRIG | 3)
 #define KB_BACKSPACE (LV_BUTTONMATRIX_CTRL_CHECKED | 1)
-#define KB_BACKSPACE2 (LV_BUTTONMATRIX_CTRL_CHECKED | 2)
+#define KB_BACKSPACE2 (LV_BUTTONMATRIX_CTRL_CHECKED | 3)
 #define KB_ACTION (LV_KEYBOARD_CTRL_BUTTON_FLAGS | 1)
 #define KB_SPACE6 6
 #define KB_SPACE5 5
@@ -42,13 +42,13 @@
  * "" would terminate the btnmatrix map, hence the space. */
 #define KB_ROWS_LC                                                             \
   "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "\n", " ", "a", "s", "d",    \
-      "f", "g", "h", "j", "k", "l", " ", "\n", " ", LV_SYMBOL_UP, "z", "x", "c", \
-      "v", "b", "n", "m", LV_SYMBOL_BACKSPACE, " ", "\n", "?1", ",", " ", "."
+      "f", "g", "h", "j", "k", "l", " ", "\n", LV_SYMBOL_UP, "z", "x", "c", \
+      "v", "b", "n", "m", LV_SYMBOL_BACKSPACE, "\n", "?1", ",", " ", "."
 
 #define KB_ROWS_UC                                                             \
   "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "\n", " ", "A", "S", "D",    \
-      "F", "G", "H", "J", "K", "L", " ", "\n", " ", LV_SYMBOL_DOWN, "Z", "X",    \
-      "C", "V", "B", "N", "M", LV_SYMBOL_BACKSPACE, " ", "\n", "?1", ",", " ", "."
+      "F", "G", "H", "J", "K", "L", " ", "\n", LV_SYMBOL_DOWN, "Z", "X",    \
+      "C", "V", "B", "N", "M", LV_SYMBOL_BACKSPACE, "\n", "?1", ",", " ", "."
 
 // Numeric pages cover every printable ASCII symbol (',' and '.' also
 // live on the letter pages) so any externally created passphrase or
@@ -56,17 +56,17 @@
 // ~`|_^-={}\ %"':;[] <> (mode/space/backspace/toggle in the usual places).
 #define KB_ROWS_SPEC                                                           \
   "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n", "@", "#", "$", "_",  \
-      "&", "-", "+", "(", ")", "/", "\n", " ", LV_SYMBOL_UP, "*", "\"", "'",    \
-      ":", ";", "!", "?", LV_SYMBOL_BACKSPACE, " ", "\n", "Ab", ",", " ", "."
+      "&", "-", "+", "(", ")", "/", "\n", LV_SYMBOL_UP, "*", "\"", "'",    \
+      ":", ";", "!", "?", LV_SYMBOL_BACKSPACE, "\n", "Ab", ",", " ", "."
 #define KB_ROWS_SPEC2                                                          \
   "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n", "~", "`", "|", "_",  \
-      "^", "-", "=", "{", "}", "\\", "\n", " ", LV_SYMBOL_DOWN, "%", "\"",     \
-      "'", ":", ";", "[", "]", LV_SYMBOL_BACKSPACE, " ", "\n", "Ab", "<", " ", ">"
+      "^", "-", "=", "{", "}", "\\", "\n", LV_SYMBOL_DOWN, "%", "\"",     \
+      "'", ":", ";", "[", "]", LV_SYMBOL_BACKSPACE, "\n", "Ab", "<", " ", ">"
 
 /* Row segments (10 units per row; see KB_PHANTOM note above):
- * alpha    q-p (10) / a-l (9, centred) / shift z-m back (9, centred) /
- *          ?1 , space . OK
- * numeric  1-0 (10) / symbols (10) / shift syms back (9, centred) /
+ * alpha    q-p (10) / a-l (9, centred) / shift z-m back (full row:
+ *          shift/backspace are 1.5x keys) / ?1 , space . OK
+ * numeric  1-0 (10) / symbols (10) / shift syms back (as alpha) /
  *          Ab punct space punct OK */
 #define KB_CTRL_ROW10                                                          \
   KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY,     \
@@ -74,9 +74,11 @@
 #define KB_CTRL_ALPHA_ROW2                                                     \
   KB_PHANTOM, KB_KEY2, KB_KEY2, KB_KEY2, KB_KEY2, KB_KEY2, KB_KEY2, KB_KEY2,  \
       KB_KEY2, KB_KEY2, KB_PHANTOM
+/* Shift/backspace are 1.5x key width (3 units on this scale), which
+ * exactly fills the 20-unit row -- no phantoms needed here. */
 #define KB_CTRL_ROW3_CENTERED                                                  \
-  KB_PHANTOM, KB_SHIFT2, KB_KEY2, KB_KEY2, KB_KEY2, KB_KEY2, KB_KEY2, KB_KEY2, \
-      KB_KEY2, KB_BACKSPACE2, KB_PHANTOM
+  KB_SHIFT2, KB_KEY2, KB_KEY2, KB_KEY2, KB_KEY2, KB_KEY2, KB_KEY2, KB_KEY2,    \
+      KB_BACKSPACE2
 #define KB_CTRL_BOTTOM KB_MODE, KB_KEY, KB_SPACE6, KB_KEY
 #define KB_CTRL_BOTTOM_SCAN KB_MODE, KB_SCAN, KB_KEY, KB_SPACE5, KB_KEY
 
