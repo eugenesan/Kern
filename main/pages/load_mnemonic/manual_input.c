@@ -144,8 +144,8 @@ static void create_entered_panel(void) {
   lv_obj_set_width(s.entered_panel, LV_PCT(96));
   lv_obj_set_flex_flow(s.entered_panel, LV_FLEX_FLOW_ROW_WRAP);
   lv_obj_set_style_pad_all(s.entered_panel, theme_key_gap(), 0);
-  lv_obj_set_style_pad_column(s.entered_panel, theme_key_gap(), 0);
-  lv_obj_set_style_pad_row(s.entered_panel, theme_key_gap(), 0);
+  lv_obj_set_style_pad_column(s.entered_panel, theme_button_spacing(), 0);
+  lv_obj_set_style_pad_row(s.entered_panel, theme_button_spacing(), 0);
   lv_obj_set_style_border_width(s.entered_panel, 0, 0);
   theme_apply_transparent_container(s.entered_panel);
   lv_obj_set_scroll_dir(s.entered_panel, LV_DIR_VER);
@@ -167,8 +167,11 @@ static void create_entered_panel(void) {
     lv_obj_set_height(s.entered_panel, 0);
   } else {
     lv_obj_set_height(s.entered_panel, gap);
-    lv_obj_align_to(s.entered_panel, s.keyboard->title_label,
-                    LV_ALIGN_OUT_BOTTOM_MID, 0, theme_default_padding());
+    /* Anchor to the edit line (screen-centred), not the title
+     * (which sits right of the back button and would shift the
+     * whole panel ~7% sideways). */
+    lv_obj_align_to(s.entered_panel, input, LV_ALIGN_OUT_TOP_MID, 0,
+                    -theme_default_padding());
   }
 }
 

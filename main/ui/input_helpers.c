@@ -16,7 +16,7 @@
 #define KB_KEY 1
 #define KB_SPACE 5
 #define KB_SPACE3 3
-/* Bottom-row mode buttons (1#/ABC/QR) are 2 units wide so their
+/* Bottom-row mode buttons (?123/ABC/QR) are 2 units wide so their
  * text fits; every other key is 1 unit like letters, bottom-row
  * space is 3 units (KB_SPACE3). */
 #define KB_MODE                                                                \
@@ -34,12 +34,12 @@
 #define KB_ROWS_LC                                                             \
   "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "\n", "a", "s", "d", "f",  \
       "g", "h", "j", "k", "l", "\n", LV_SYMBOL_UP, "z", "x", "c", "v", "b", "n", "m", \
-      LV_SYMBOL_BACKSPACE, "\n", "1#", ",", " ", "."
+      LV_SYMBOL_BACKSPACE, "\n", "?123", ",", " ", "."
 
 #define KB_ROWS_UC                                                             \
   "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "\n", "A", "S", "D", "F",  \
       "G", "H", "J", "K", "L", "\n", LV_SYMBOL_DOWN, "Z", "X", "C", "V", "B", "N", "M", \
-      LV_SYMBOL_BACKSPACE, "\n", "1#", ",", " ", "."
+      LV_SYMBOL_BACKSPACE, "\n", "?123", ",", " ", "."
 
 // Five rows covering every printable ASCII symbol (',' and '.' live on the
 // letter pages) so any externally created passphrase or KEF key can be typed.
@@ -52,7 +52,7 @@
       "%", "-", "+", "(", ")", "\n", LV_SYMBOL_DOWN, "\\", "\"", "'", ":", ";", \
       "/", "%", LV_SYMBOL_BACKSPACE, "\n", "ABC", "<", " ", ">"
 
-// q w e r t y u i o p / a s d f g h j k l / UP z x c v b n m <- / 1# , _ .
+// q w e r t y u i o p / a s d f g h j k l / UP z x c v b n m <- / ?123 , _ .
 #define KB_CTRL_LETTERS                                                        \
       KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
       KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, KB_KEY, \
@@ -425,9 +425,14 @@ static void scan_kb_event_cb(lv_event_t *e) {
     kb_apply_caps_style(kb);
     return;
   }
-  if (txt && strcmp(txt, "1#") == 0) {
+  /* ?123 in alpha goes to symbol page 1 (the numeric pages carry
+   * arrow toggles at the shift position instead). */
+  if (txt && strcmp(txt, "?123") == 0) {
     kb_shift_once = false;
     kb_caps_lock = false;
+    lv_keyboard_set_mode(kb, LV_KEYBOARD_MODE_SPECIAL);
+    kb_apply_caps_style(kb);
+    return;
   }
 
   lv_keyboard_def_event_cb(e);

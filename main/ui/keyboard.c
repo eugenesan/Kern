@@ -147,7 +147,7 @@ ui_keyboard_t *ui_keyboard_create(lv_obj_t *parent, const char *title,
   lv_obj_set_size(kb->suggest_row, LV_PCT(100), theme_chip_height());
   lv_obj_set_flex_flow(kb->suggest_row, LV_FLEX_FLOW_ROW);
   lv_obj_set_style_pad_all(kb->suggest_row, 0, 0);
-  lv_obj_set_style_pad_column(kb->suggest_row, theme_key_gap(), 0);
+  lv_obj_set_style_pad_column(kb->suggest_row, theme_button_spacing(), 0);
   lv_obj_set_style_border_width(kb->suggest_row, 0, 0);
   theme_apply_transparent_container(kb->suggest_row);
   lv_obj_add_flag(kb->suggest_row, LV_OBJ_FLAG_HIDDEN);
