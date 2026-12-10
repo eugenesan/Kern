@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define KERN_NFC_DEV "/dev/bcm2079x" /* BCM2079x backend device node */
 #define KERN_NFC_MAX_PACKET 259
 
 typedef struct kern_nfc_reader kern_nfc_t;
