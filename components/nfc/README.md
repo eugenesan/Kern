@@ -12,6 +12,9 @@ Backends:
   header lists the exact command layer to fill in
   (`InListPassiveTarget`/`InDataExchange`); the applet layer and pages
   do not change when it is implemented.
+* `nfc_pcsc.c` — host PC/SC backend (simulator only, never in ESP-IDF
+  builds): lets the simulator run the pages against a real card in any
+  CCID reader via pcscd. Enable with `-DKERN_SIM_PCSC=ON`.
 * No backend (`KERN_NFC_BACKEND_NONE`) — dispatcher only; card
   operations fail cleanly so the pages stay usable for identification
   of the failure.
