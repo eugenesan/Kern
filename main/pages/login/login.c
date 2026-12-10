@@ -49,8 +49,7 @@ static const ui_page_ops_t login_scan_ops = {
 static void power_button_cb(lv_event_t *e) {
   (void)e;
   // Pass NULL user_data to signal "no key to unload"
-  dialog_show_confirm("Power off?", ui_power_off_confirmed_cb, NULL,
-                      DIALOG_STYLE_OVERLAY);
+  ui_power_off_show_confirm(NULL);
 }
 
 static void load_mnemonic_cb(void) { ui_nav_push(&load_menu_ops, NULL); }
