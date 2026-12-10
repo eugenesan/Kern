@@ -200,8 +200,8 @@ TARGET_MESSAGE_SIGN = $(OUT)/test_message_sign
 
 SRCS_SELF_TEST = test_self_test.c
 TARGET_SELF_TEST = $(OUT)/test_self_test
-SRCS_UNIFIED = test_unified.c
-TARGET_UNIFIED = $(OUT)/test_unified
+SRCS_UNIFIED = test_unified_sighash.c
+TARGET_UNIFIED = $(OUT)/test_unified_sighash
 SELF_TEST_SRC = ../self_test.c ../self_test.h ../crypto_init.c ../crypto_init.h \
 	../secp_hardening.c ../secp_hardening.h ../message_sign.c ../message_sign.h \
 	../dice_mnemonic.c ../dice_mnemonic.h ../descriptor_parse.c ../wallet.h \
@@ -223,9 +223,11 @@ SRCS_MULTISIG_SETUP = test_multisig_setup.c
 TARGET_MULTISIG_SETUP = $(OUT)/test_multisig_setup
 MULTISIG_SETUP_SRC = ../multisig_setup.c ../multisig_setup.h
 
-$(TARGET_UNIFIED): $(SRCS_UNIFIED) vectors.c ../unified_sighash.c \
-	../unified_sha256.c ../unified_sighash.h ../unified_sha256.h
-	$(CC) $(CFLAGS) $(TEST_INCS) -o $@ $(SRCS_UNIFIED) vectors.c \
+$(TARGET_UNIFIED): $(SRCS_UNIFIED) test_unified_sighash_vectors.c \
+	../unified_sighash.c ../unified_sha256.c ../unified_sighash.h \
+	../unified_sha256.h
+	$(CC) $(CFLAGS) $(TEST_INCS) -o $@ $(SRCS_UNIFIED) \
+		test_unified_sighash_vectors.c \
 		../unified_sighash.c ../unified_sha256.c
 
 all: $(TARGET_DERIV) $(TARGET_SS_PARSE) $(TARGET_SS_WHITELISTED) $(TARGET_SS_REGEN) $(TARGET_PSB) $(TARGET_REG_MATCH) $(TARGET_REG_PARSE) $(TARGET_PSBT_CLASSIFY) $(TARGET_MS_POLICY) $(TARGET_BIP322) $(TARGET_ESTIMATED_ENTROPY) $(TARGET_UTF8) $(TARGET_PIN_ATTEMPT) $(TARGET_KEF) $(TARGET_PSBT_PARSE) $(TARGET_FW_UPDATE) $(TARGET_DESC_VALIDATOR) $(TARGET_STORAGE) $(TARGET_KEY) $(TARGET_CRYPTO_UTILS) $(TARGET_PBKDF2) $(TARGET_BIP138_KEYS) $(TARGET_BIP138_BACKUP) $(TARGET_MULTISIG_SETUP) $(TARGET_ADDRESS_MATCH) $(TARGET_DESCRIPTOR_TEXT) $(TARGET_MESSAGE_SIGN) $(TARGET_WALLY_DESCRIPTOR) $(TARGET_SEEDQR) $(TARGET_MNEMONIC_WORDS) $(TARGET_DESCRIPTOR_BRANCH) $(TARGET_SELF_TEST) $(TARGET_UNIFIED)
