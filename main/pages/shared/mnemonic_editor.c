@@ -68,6 +68,9 @@ static struct {
   int filtered_count;
   editor_mode_t current_mode;
   bool is_new_mnemonic;
+  /* Display-only (Backup > Words): words are viewable but not
+   * editable, and there is no Load/Edit affordance. */
+  bool display_only;
   /* The fingerprint costs a PBKDF2 run, so it is computed once per word change.
    * An empty string means no fingerprint (invalid checksum). */
   bool fingerprint_cached;
@@ -284,8 +287,10 @@ static void update_word_label(int index) {
 static void show_word_grid(void) {
   ui_show(s.word_grid_container);
   ui_show(s.grid_back_btn);
-  ui_show(s.load_btn);
-  ui_show(s.edit_btn);
+  if (!s.display_only) {
+    ui_show(s.load_btn);
+    ui_show(s.edit_btn);
+  }
   ui_show(s.header_container);
   /* Always refresh: load-button state, last-word colour and the
    * fingerprint must reflect deletes/inserts done in the keyboard
@@ -324,6 +329,8 @@ static void return_to_word_grid(void) {
 }
 
 static void word_clicked_cb(lv_event_t *e) {
+  if (s.display_only)
+    return;
   int index = (int)(intptr_t)lv_event_get_user_data(e);
   if (index < 0 || index >= s.total_words)
     return;
@@ -442,9 +449,18 @@ static void create_entered_panel(void) {
   lv_obj_update_layout(s.screen);
   lv_obj_t *input = ui_keyboard_get_input_obj(s.keyboard);
   int32_t chip_h = theme_chip_height();
-  int32_t gap = lv_obj_get_y(input) - theme_default_padding() -
-                (lv_obj_get_y(s.keyboard->title_label) +
-                 lv_obj_get_height(s.keyboard->title_label));
+  /* Panel top must also clear the corner back button (bottom edge at
+   * small_padding + corner height): the panel spans 96% of the width,
+   * so its first chip row would otherwise graze the button. */
+  int32_t panel_top = lv_obj_get_y(s.keyboard->title_label) +
+                      lv_obj_get_height(s.keyboard->title_label) +
+                      theme_default_padding();
+  int32_t corner_bottom = theme_small_padding() +
+                          theme_corner_button_height() +
+                          theme_small_padding();
+  if (panel_top < corner_bottom)
+    panel_top = corner_bottom;
+  int32_t gap = lv_obj_get_y(input) - theme_default_padding() - panel_top;
 
   if (gap < chip_h) {
     lv_obj_add_flag(s.entered_panel, LV_OBJ_FLAG_HIDDEN);
@@ -660,6 +676,12 @@ static void back_confirm_cb(bool confirmed, void *user_data) {
 
 static void back_btn_cb(lv_event_t *e) {
   (void)e;
+  if (s.display_only) {
+    /* Nothing to lose in display mode: no confirmation needed. */
+    if (s.return_callback)
+      s.return_callback();
+    return;
+  }
   dialog_show_confirm("Are you sure?", back_confirm_cb, NULL,
                       DIALOG_STYLE_OVERLAY);
 }
@@ -671,6 +693,8 @@ static void return_from_key_confirmation_cb(void) {
 
 static void edit_btn_cb(lv_event_t *e) {
   (void)e;
+  if (s.display_only)
+    return;
   int index = s.last_edited_index;
   if (index < 0 || index >= s.total_words)
     index = 0;
@@ -858,9 +882,11 @@ static void create_ui(void) {
     update_checksum_ui();
 }
 
-void mnemonic_editor_page_create(lv_obj_t *parent, void (*return_cb)(void),
-                                 void (*success_cb)(void), const char *mnemonic,
-                                 bool new_mnemonic) {
+static void mnemonic_editor_create_impl(lv_obj_t *parent,
+                                        void (*return_cb)(void),
+                                        void (*success_cb)(void),
+                                        const char *mnemonic,
+                                        bool new_mnemonic, bool display_only) {
   session_cleanup_register(mnemonic_editor_page_destroy);
   if (!parent)
     return;
@@ -869,6 +895,7 @@ void mnemonic_editor_page_create(lv_obj_t *parent, void (*return_cb)(void),
   s.return_callback = return_cb;
   s.success_callback = success_cb;
   s.is_new_mnemonic = new_mnemonic;
+  s.display_only = display_only;
   s.editing_word_index = -1;
 
   if (!bip39_filter_init()) {
@@ -888,6 +915,21 @@ void mnemonic_editor_page_create(lv_obj_t *parent, void (*return_cb)(void),
   create_ui();
   s.grid_total_words = s.total_words;
   s.last_edited_index = s.total_words > 0 ? s.total_words - 1 : 0;
+}
+
+void mnemonic_editor_page_create(lv_obj_t *parent, void (*return_cb)(void),
+                                 void (*success_cb)(void), const char *mnemonic,
+                                 bool new_mnemonic) {
+  mnemonic_editor_create_impl(parent, return_cb, success_cb, mnemonic,
+                              new_mnemonic, false);
+}
+
+/* Display-only variant (Backup > Words): same word grid, but words
+ * cannot be edited and there is no Load/Edit button. */
+void mnemonic_editor_page_create_display(lv_obj_t *parent,
+                                         void (*return_cb)(void),
+                                         const char *mnemonic) {
+  mnemonic_editor_create_impl(parent, return_cb, NULL, mnemonic, false, true);
 }
 
 void mnemonic_editor_page_show(void) {

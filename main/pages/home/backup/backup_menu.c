@@ -10,10 +10,13 @@
 #include "../../../utils/session_cleanup.h"
 #include "../../store_mnemonic.h"
 #include "../../seedkeeper/seedkeeper_backup.h"
+#include "../../../core/key.h"
+#include "../../../utils/secure_mem.h"
+#include "../../shared/mnemonic_editor.h"
 #include "mnemonic_qr.h"
-#include "mnemonic_words.h"
 #include <lvgl.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 static struct {
@@ -24,7 +27,43 @@ static struct {
 
 /* --- Child page adapters --- */
 
-UI_NAV_SIMPLE_OPS(mnemonic_words_ops, mnemonic_words_page);
+/* Words uses the mnemonic editor page in display-only mode (the same
+ * word-list screen as New -> From SeedKeeper): fingerprint header,
+ * no editing, no Load. */
+static void words_nav_create(lv_obj_t *parent, void (*return_cb)(void),
+                             void *arg) {
+  (void)arg;
+  if (!parent || !key_is_loaded())
+    return;
+
+  char **words = NULL;
+  size_t word_count = 0;
+  if (!key_get_mnemonic_words(&words, &word_count)) {
+    dialog_show_error_timeout("Not enough internal RAM for mnemonic",
+                              return_cb, 0);
+    return;
+  }
+
+  char joined[512];
+  joined[0] = '\0';
+  for (size_t i = 0; i < word_count; i++) {
+    if (i > 0)
+      strncat(joined, " ", sizeof(joined) - strlen(joined) - 1);
+    strncat(joined, words[i], sizeof(joined) - strlen(joined) - 1);
+    SECURE_FREE_STRING(words[i]);
+  }
+  free(words);
+
+  mnemonic_editor_page_create_display(parent, return_cb, joined);
+  secure_memzero(joined, sizeof(joined));
+}
+
+static const ui_page_ops_t mnemonic_words_ops = {
+    .create = words_nav_create,
+    .show = mnemonic_editor_page_show,
+    .hide = mnemonic_editor_page_hide,
+    .destroy = mnemonic_editor_page_destroy,
+};
 UI_NAV_SIMPLE_OPS(mnemonic_qr_ops, mnemonic_qr_page);
 UI_NAV_SIMPLE_OPS(seedkeeper_backup_ops, seedkeeper_backup_page);
 
