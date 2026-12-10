@@ -46,6 +46,28 @@ crypto_pbkdf2_sha512(const uint8_t *password, size_t password_len,
 KERN_WARN_UNUSED_RESULT int crypto_sha256(const uint8_t *data, size_t data_len,
                                           uint8_t *hash_out);
 
+/* Streaming SHA-256 over a PSA hash operation, for inputs assembled
+ * field by field (e.g. sighash preimages) that never exist as one
+ * contiguous buffer.  The PSA operation object lives in crypto_utils.c;
+ * the context storage here is opaque.  Single-use: crypto_sha256_finish
+ * or crypto_sha256_abort ends the context; begin it again to restart
+ * (begin fully (re)initialises the context, no pre-zeroing needed).
+ * update with data_len == 0 is a no-op. */
+typedef struct {
+  uint64_t align_;
+  uint8_t opaque_[512];
+  int active_;
+} crypto_sha256_ctx_t;
+
+KERN_WARN_UNUSED_RESULT int crypto_sha256_begin(crypto_sha256_ctx_t *ctx);
+KERN_WARN_UNUSED_RESULT int crypto_sha256_update(crypto_sha256_ctx_t *ctx,
+                                                 const uint8_t *data,
+                                                 size_t data_len);
+KERN_WARN_UNUSED_RESULT int
+crypto_sha256_finish(crypto_sha256_ctx_t *ctx,
+                     uint8_t hash_out[CRYPTO_SHA256_SIZE]);
+void crypto_sha256_abort(crypto_sha256_ctx_t *ctx);
+
 /* --- AES-256-ECB --- */
 
 /* Encrypt/decrypt in ECB mode. input_len must be a multiple of 16. */
