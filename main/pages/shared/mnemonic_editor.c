@@ -522,7 +522,28 @@ static void cancel_edit(void) { return_to_word_grid(); }
  * a cleared edit line; the grid rebuilds on return. */
 static void delete_current_word(void) {
   int idx = s.editing_word_index;
-  if (idx < 0 || idx >= s.total_words || s.total_words <= 1)
+  if (idx < 0 || idx >= s.total_words)
+    return;
+
+  /* Deleting the last word clears its slot instead of shrinking
+   * the list: the count stays valid and the user immediately
+   * retypes the last word (with checksum candidates in new-mnemonic
+   * mode).  Shrinking here would park editing on the before-last
+   * word with an invalid count and no way forward. */
+  if (idx == s.total_words - 1) {
+    secure_memzero(s.entered_words[idx], sizeof(s.entered_words[0]));
+    s.fingerprint_cached = false;
+    update_word_label(idx);
+    s.last_edited_index = idx;
+    secure_memzero(s.edit_original, sizeof(s.edit_original));
+    bip39_filter_clear_last_word_cache();
+    secure_memzero(s.current_prefix, sizeof(s.current_prefix));
+    s.prefix_len = 0;
+    update_keyboard_state();
+    return;
+  }
+
+  if (s.total_words <= 1)
     return;
 
   for (int i = idx; i + 1 < s.total_words; i++)
