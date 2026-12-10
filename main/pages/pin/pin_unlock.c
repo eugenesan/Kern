@@ -209,9 +209,7 @@ void pin_build_unlock_entry_state(void) {
     int32_t kb_top = words_y + PIN_IDENTICON_SIZE + theme_small_padding() +
                      lv_font_get_line_height(theme_font_small()) +
                      theme_default_padding();
-    int32_t kb_h = LV_VER_RES - kb_top;
-    if (kb_h > LV_HOR_RES)
-      kb_h = LV_HOR_RES;
+    int32_t kb_h = theme_keyboard_height(kb_top, 4);
     lv_obj_set_size(pin_ctx.text_input.keyboard, LV_HOR_RES, kb_h);
     lv_obj_align(pin_ctx.text_input.keyboard, LV_ALIGN_BOTTOM_MID, 0, 0);
   }
