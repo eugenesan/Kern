@@ -21,7 +21,7 @@
  * hashes, kern file manifest, manifest, source, lock) and the
  * whole-device fingerprint -- words + full hash -- plus the
  * recovery and kern-files values are written into the dialog text
- * for the user to note down; next boot's Analyze Device State run
+ * for the user to note down; next boot's Analyze Device run
  * (or a light check against the note) compares.  The dialog is
  * created with a placeholder of identical shape so the box and
  * buttons never move.  Tapping Yes first joins the worker via
@@ -76,9 +76,8 @@ static void format_fingerprint(void) {
              "Power off?\n\n"
              "Device Fingerprint:\n"
              "unavailable\n\n"
-             "Note: on Nexus 5, power-off first reboots to wipe "
-             "memory, then powers off.\n"
-             "#808080 Details: Security > Analyze Device State#");
+             "#808080 Details: Security > Analyze Device#\n"
+             "Note: Nexus 5 power-off first reboots to wipe memory.");
     if (s_msg_label)
       lv_label_set_text(s_msg_label, text);
     return;
@@ -94,9 +93,8 @@ static void format_fingerprint(void) {
            "Power off?\n\n"
            "Device Fingerprint:\n"
            "#00FF00 %s %s %s %s#\n\n"
-           "Note: on Nexus 5, power-off first reboots to wipe "
-           "memory, then powers off.\n"
-           "#808080 Details: Security > Analyze Device State#",
+           "#808080 Details: Security > Analyze Device#\n"
+           "Note: Nexus 5 power-off first reboots to wipe memory.",
            g1, g2, g3, g4);
   if (s_msg_label)
     lv_label_set_text(s_msg_label, text);
@@ -209,15 +207,13 @@ void ui_power_off_show_confirm(void *user_data) {
             ? "Power off?\n\n"
               "Device Fingerprint:\n"
               "aaaaaaaa aaaaaaaa aaaaaaaa aaaaaaaa\n\n"
-              "Note: on Nexus 5, power-off first reboots to wipe "
-              "memory, then powers off.\n"
-              "#808080 Details: Security > Analyze Device State#"
+              "#808080 Details: Security > Analyze Device#\n"
+              "Note: Nexus 5 power-off first reboots to wipe memory."
             : "Unload key and reboot?\n\n"
               "Device Fingerprint:\n"
               "aaaaaaaa aaaaaaaa aaaaaaaa aaaaaaaa\n\n"
-              "Note: on Nexus 5, power-off first reboots to wipe "
-              "memory, then powers off.\n"
-              "#808080 Details: Security > Analyze Device State#";
+              "#808080 Details: Security > Analyze Device#\n"
+              "Note: Nexus 5 power-off first reboots to wipe memory.";
   /* Reuse the standard confirm dialog; the message label is updated
    * in place once the light fingerprint lands. */
   dialog_show_confirm_ex(msg, power_confirmed_cb, NULL,

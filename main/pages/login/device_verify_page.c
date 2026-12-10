@@ -1,5 +1,5 @@
 /*
- * Analyze Device State page: measures the flashed partitions (aboot,
+ * Analyze Device page: measures the flashed partitions (aboot,
  * boot, recovery, cache, misc) and the kern file manifest on a
  * worker task, then shows per-partition words, short ids and full
  * hashes for comparison against expected values.
@@ -242,7 +242,7 @@ void device_verify_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
 
   screen = theme_create_page_container(parent);
   ui_create_back_button(screen, back_cb);
-  theme_create_page_title(screen, "Analyze Device State");
+  theme_create_page_title(screen, "Analyze Device");
 
   int32_t top_h = theme_corner_button_height() + theme_default_padding();
   body = theme_create_page_container(screen);
@@ -257,7 +257,7 @@ void device_verify_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
   lv_obj_set_scrollbar_mode(body, LV_SCROLLBAR_MODE_AUTO);
 
   text("Measuring...", true);
-  progress = dialog_show_progress("Analyze Device State",
+  progress = dialog_show_progress("Analyze Device",
                                    "Hashing partitions...\nDo not disturb",
                                    DIALOG_STYLE_FULLSCREEN);
   done = false;
