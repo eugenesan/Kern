@@ -647,8 +647,13 @@ void seedkeeper_page_run(const char *progress_text, seedkeeper_op_fn step,
 static void show_pin_input(void) {
   if (!pin_input.textarea)
     ui_text_input_create(&pin_input, sk_screen, "PIN", true, pin_ready_cb);
+  /* Card PINs are opaque 4..16-byte strings (Krux PIN_KEYSETS =
+   * digits/letters/uppercase; the applet stores raw bytes), so the
+   * PIN screen uses the standard kern text keyboard, not a numeric
+   * pad.  Set explicitly on every show: the keyboard object is
+   * created once and reused. */
   if (pin_input.keyboard)
-    lv_keyboard_set_mode(pin_input.keyboard, LV_KEYBOARD_MODE_NUMBER);
+    lv_keyboard_set_mode(pin_input.keyboard, LV_KEYBOARD_MODE_TEXT_LOWER);
   ui_text_input_show(&pin_input);
 
   /* Identification is opt-in (SeedKeeper > Identify Card) and no
