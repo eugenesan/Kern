@@ -11,6 +11,7 @@
 #include "../../store_mnemonic.h"
 #include "../../../core/key.h"
 #include "../../../utils/secure_mem.h"
+#include "../../seedkeeper/seedkeeper_backup.h"
 #include "../../shared/mnemonic_editor.h"
 #include "mnemonic_qr.h"
 #include <lvgl.h>
@@ -64,6 +65,7 @@ static const ui_page_ops_t mnemonic_words_ops = {
     .destroy = mnemonic_editor_page_destroy,
 };
 UI_NAV_SIMPLE_OPS(mnemonic_qr_ops, mnemonic_qr_page);
+UI_NAV_SIMPLE_OPS(seedkeeper_backup_ops, seedkeeper_backup_page);
 
 static void store_mnemonic_nav_create(lv_obj_t *parent, void (*return_cb)(void),
                                       void *arg) {
@@ -101,6 +103,12 @@ static void menu_save_sd_cb(void) {
   ui_nav_push(&store_mnemonic_ops, (void *)(uintptr_t)STORAGE_SD);
 }
 
+static void menu_seedkeeper_cb(void) {
+  ui_nav_push(&seedkeeper_backup_ops, NULL);
+}
+
+/* --- Back --- */
+
 static void back_cb(void) {
   if (s.return_callback)
     s.return_callback();
@@ -124,6 +132,8 @@ void backup_menu_page_create(lv_obj_t *parent, void (*return_cb)(void)) {
                               menu_save_flash_cb);
   ui_menu_add_entry_with_icon(s.menu, ICON_SD_CARD, "Save to SD",
                               menu_save_sd_cb);
+  ui_menu_add_entry_with_icon(s.menu, ICON_KEY, "To SeedKeeper",
+                              menu_seedkeeper_cb);
 }
 
 void backup_menu_page_show(void) {
