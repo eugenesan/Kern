@@ -202,10 +202,18 @@ uint64_t psbt_output_dust_threshold(const unsigned char *spk, size_t spk_len) {
   return (uint64_t)size * 3000u / 1000u;
 }
 
+/* Bitcoin Knots' opt-in unified sighash is the 0x20 bit with ALL. */
+#define WALLY_SIGHASH_UNIFIED 0x20
+
+bool psbt_sighash_is_unified(uint32_t sighash) {
+  return (sighash & 0xff) == (WALLY_SIGHASH_UNIFIED | WALLY_SIGHASH_ALL);
+}
+
 bool psbt_sighash_is_supported(uint32_t sighash) {
   /* 0 is both the "no PSBT_IN_SIGHASH_TYPE field" encoding and taproot's
    * SIGHASH_DEFAULT; either way libwally signs with ALL semantics. */
-  return sighash == 0 || sighash == WALLY_SIGHASH_ALL;
+  return sighash == 0 || sighash == WALLY_SIGHASH_ALL ||
+         psbt_sighash_is_unified(sighash);
 }
 
 const char *psbt_sighash_name(uint32_t sighash) {
@@ -218,6 +226,8 @@ const char *psbt_sighash_name(uint32_t sighash) {
     return "NONE";
   case WALLY_SIGHASH_SINGLE:
     return "SINGLE";
+  case WALLY_SIGHASH_UNIFIED | WALLY_SIGHASH_ALL:
+    return "UNIFIED|ALL";
   case WALLY_SIGHASH_ALL | WALLY_SIGHASH_ANYONECANPAY:
     return "ALL|ANYONECANPAY";
   case WALLY_SIGHASH_NONE | WALLY_SIGHASH_ANYONECANPAY:
