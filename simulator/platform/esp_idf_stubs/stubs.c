@@ -10,8 +10,10 @@
 #include "esp_app_desc.h"
 #include "esp_mac.h"
 #include "sim_flash.h"
+#include "sim_nvs.h"
 #include "driver/ppa.h"
 #include <errno.h>
+#include <fcntl.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,6 +22,14 @@
 #include <sys/types.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef KERN_BARE_INIT
+#include <fcntl.h>
+#include <linux/fb.h>
+#include <linux/reboot.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/syscall.h>
+#endif
 
 const char *esp_err_to_name(esp_err_t code) {
     switch (code) {
@@ -53,15 +63,65 @@ const char *esp_err_to_name(esp_err_t code) {
 
 static int s_urandom_fd = -1;
 
+/* One-time pool seeding at first use (audit finding 6): on Linux 3.4
+ * /dev/urandom never blocks but the pool is thin seconds after boot --
+ * exactly when bare kern (PID 1) exists.  Mix in the MSM hardware RNG
+ * (/dev/hw_random, present but otherwise unused without rngd) and a
+ * persistent seed file carried across boots, then replace the seed
+ * file with fresh bytes for the next boot.  All best-effort: failures
+ * fall back to the kernel pool as-is. */
+static void urandom_seed_pool(int fd) {
+    uint8_t buf[32];
+    int hw = open("/dev/hw_random", O_RDONLY | O_CLOEXEC);
+    if (hw >= 0) {
+        ssize_t n = read(hw, buf, sizeof(buf));
+        if (n > 0)
+            (void)!write(fd, buf, (size_t)n);
+        close(hw);
+    }
+    char path[512];
+    snprintf(path, sizeof(path), "%s/urandom.seed",
+             sim_nvs_get_data_dir());
+    int sf = open(path, O_RDONLY | O_CLOEXEC);
+    if (sf >= 0) {
+        ssize_t n = read(sf, buf, sizeof(buf));
+        if (n > 0)
+            (void)!write(fd, buf, (size_t)n);
+        close(sf);
+    }
+    /* Refresh the seed file for the next boot. */
+    sf = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (sf >= 0) {
+        if (read(fd, buf, sizeof(buf)) == (ssize_t)sizeof(buf))
+            (void)!write(sf, buf, sizeof(buf));
+        close(sf);
+        chmod(path, 0600);
+    }
+    /* Warn (never refuse) on a thin pool: seed generation this early
+     * is better than none once mixing above has run. */
+    FILE *ea = fopen("/proc/sys/kernel/random/entropy_avail", "r");
+    if (ea) {
+        int avail = -1;
+        if (fscanf(ea, "%d", &avail) == 1 && avail >= 0 && avail < 128)
+            fprintf(stderr,
+                    "[SIM] WARNING: kernel entropy_avail=%d at first "
+                    "random use\n", avail);
+        fclose(ea);
+    }
+}
+
 static void urandom_init_or_die(void) {
     if (s_urandom_fd >= 0) return;
-    s_urandom_fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    s_urandom_fd = open("/dev/urandom", O_RDWR | O_CLOEXEC);
+    if (s_urandom_fd < 0)
+        s_urandom_fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
     if (s_urandom_fd < 0) {
         fprintf(stderr,
             "[SIM] FATAL: cannot open /dev/urandom (%s). Refusing to use a "
             "weaker entropy source.\n", strerror(errno));
         abort();
     }
+    urandom_seed_pool(s_urandom_fd);
 }
 
 static void urandom_read_or_die(void *buf, size_t len) {
@@ -90,14 +150,72 @@ uint32_t esp_random(void) {
 esp_reset_reason_t esp_reset_reason(void) { return ESP_RST_POWERON; }
 
 void esp_fill_random(void *buf, size_t len) {
+    /* Prefer the hardware RNG: on the Nexus 5 bare kernel the CRNG
+     * behind /dev/urandom is not reliably seeded (known hammerhead
+     * issue), while msm_rng registers from boot (CONFIG_HW_RANDOM_MSM=y;
+     * devtmpfs exposes it as /dev/hwrng, other kernels as
+     * /dev/hw_random).  Fall back to /dev/urandom where no hardware
+     * RNG exists (host simulator). */
+    static const char *const hw_paths[] = {"/dev/hw_random", "/dev/hwrng"};
+
+    for (size_t i = 0; i < sizeof(hw_paths) / sizeof(hw_paths[0]); i++) {
+        int fd = open(hw_paths[i], O_RDONLY);
+        uint8_t *p = (uint8_t *)buf;
+        size_t left = len;
+        int ok = fd >= 0;
+
+        while (ok && left > 0) {
+            ssize_t n = read(fd, p, left);
+            if (n < 0) {
+                if (errno == EINTR)
+                    continue;
+                ok = 0;
+            } else if (n == 0) {
+                ok = 0;
+            } else {
+                p += (size_t)n;
+                left -= (size_t)n;
+            }
+        }
+        if (fd >= 0)
+            close(fd);
+        if (ok)
+            return;
+    }
     urandom_read_or_die(buf, len);
 }
 
 /* --- esp_system --- */
 
 void esp_restart(void) {
+#ifdef KERN_BARE_INIT
+    /* Bare boot (kern as PID 1): exit() would panic the kernel
+     * ("Attempted to kill init").  Clear the framebuffer so the last
+     * frame does not survive into the next boot's splash, then reboot
+     * for real.  Never returns. */
+    int fd = open("/dev/fb0", O_RDWR);
+    if (fd >= 0) {
+        struct fb_fix_screeninfo fix;
+        if (ioctl(fd, FBIOGET_FSCREENINFO, &fix) == 0 && fix.smem_len > 0) {
+            void *p = mmap(NULL, fix.smem_len, PROT_READ | PROT_WRITE,
+                           MAP_SHARED, fd, 0);
+            if (p != MAP_FAILED) {
+                memset(p, 0, fix.smem_len);
+                msync(p, fix.smem_len, MS_SYNC);
+                munmap(p, fix.smem_len);
+            }
+        }
+        close(fd);
+    }
+    sync();
+    syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2,
+            LINUX_REBOOT_CMD_RESTART, NULL);
+    for (;;)
+        pause();
+#else
     fprintf(stderr, "[SIM] esp_restart() called — exiting\n");
     exit(0);
+#endif
 }
 
 void esp_chip_info(esp_chip_info_t *out_info) {
