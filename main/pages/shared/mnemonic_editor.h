@@ -9,6 +9,12 @@
 void mnemonic_editor_page_create(lv_obj_t *parent, void (*return_cb)(void),
                                  void (*success_cb)(void), const char *mnemonic,
                                  bool new_mnemonic);
+/* Display-only variant (e.g. Backup > Words): same word grid with
+ * fingerprint header, but words cannot be edited and there is no
+ * Load button.  Back returns immediately (nothing to lose). */
+void mnemonic_editor_page_create_display(lv_obj_t *parent,
+                                         void (*return_cb)(void),
+                                         const char *mnemonic);
 void mnemonic_editor_page_show(void);
 void mnemonic_editor_page_hide(void);
 void mnemonic_editor_page_destroy(void);
