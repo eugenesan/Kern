@@ -183,6 +183,7 @@ set(APP_CORE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_audit.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_classify.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_sign.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/unified_sighash.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_gate.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_parse.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_review.c
@@ -294,6 +295,7 @@ set(APP_PAGE_SOURCES
     ${APP_PAGES_DIR}/login/login_scan.c
     ${APP_PAGES_DIR}/login/login_settings.c
     ${APP_PAGES_DIR}/login/security_settings.c
+    ${APP_PAGES_DIR}/login/device_verify_page.c
     ${APP_PAGES_DIR}/login/secure_boot_page.c
     ${APP_PAGES_DIR}/login/about.c
     # Load mnemonic
@@ -406,6 +408,10 @@ option(KERN_SIM_PCSC "Simulator: PC/SC host NFC backend" OFF)
 set(SEEDKEEPER_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../components/seedkeeper/seedkeeper.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../components/nfc/nfc.c
+    # BCM2079x/NCI backend: compile-guarded out unless
+    # KERN_NFC_BACKEND_BCM2079X (Nexus device build only).
+    ${CMAKE_CURRENT_SOURCE_DIR}/../components/nfc/nfc_bcm2079x.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/../components/nfc/nfc_nci.c
 )
 if(KERN_SIM_PCSC)
     list(APPEND SEEDKEEPER_SOURCES
@@ -453,6 +459,9 @@ target_include_directories(kern_simulator PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../components/k_quirc/src
     ${CMAKE_CURRENT_SOURCE_DIR}/../components/cUR/src
     ${CMAKE_CURRENT_SOURCE_DIR}/../components/video
+    # Nexus 5 platform header-only (device_verify.h weak symbols in
+    # power.c; implementation stays unlinked here -> "unavailable")
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../components/nexus5
     ${CMAKE_CURRENT_SOURCE_DIR}/../components/seedkeeper
     ${CMAKE_CURRENT_SOURCE_DIR}/../components/nfc
     # LVGL
@@ -530,6 +539,7 @@ endif()
 
 add_executable(kern_sim_storage_smoke
     ${CMAKE_CURRENT_SOURCE_DIR}/tests/storage_smoke.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/platform/esp_idf_stubs/nvs_sim.c
     ${CMAKE_CURRENT_SOURCE_DIR}/platform/esp_idf_stubs/storage_sim.c
     ${CMAKE_CURRENT_SOURCE_DIR}/platform/esp_idf_stubs/freertos_sim.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/kef.c
