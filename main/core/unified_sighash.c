@@ -4,7 +4,45 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "unified_sha256.h"
+#include "crypto_utils.h"
+
+/* Streaming SHA-256 (PSA, via crypto_utils) with a sticky error flag:
+ * the put_* helpers below stay void, and a failed update makes every
+ * subsequent finish report failure, which callers turn into -1. */
+typedef struct {
+  crypto_sha256_ctx_t c;
+  int failed;
+} ush_hash_t;
+
+static void ush_init(ush_hash_t *h) {
+  h->failed = crypto_sha256_begin(&h->c) != CRYPTO_OK;
+}
+
+static void ush_update(ush_hash_t *h, const uint8_t *data, size_t len) {
+  if (!h->failed &&
+      crypto_sha256_update(&h->c, data, len) != CRYPTO_OK)
+    h->failed = 1;
+}
+
+static int ush_final(ush_hash_t *h, uint8_t out[32]) {
+  if (h->failed) {
+    crypto_sha256_abort(&h->c);
+    return -1;
+  }
+  return crypto_sha256_finish(&h->c, out) == CRYPTO_OK ? 0 : -1;
+}
+
+/* BIP340-style tagged hash prefix: SHA256(tag) || SHA256(tag). */
+static void ush_tagged_init(ush_hash_t *h, const char *tag) {
+  uint8_t taghash[CRYPTO_SHA256_SIZE];
+  ush_init(h);
+  if (crypto_sha256((const uint8_t *)tag, strlen(tag), taghash) != CRYPTO_OK) {
+    h->failed = 1;
+    return;
+  }
+  ush_update(h, taghash, sizeof(taghash));
+  ush_update(h, taghash, sizeof(taghash));
+}
 
 typedef struct {
   const uint8_t *txid; /* wire order (as serialized) */
@@ -168,18 +206,20 @@ static void free_tx(ush_tx *tx) {
   tx->out = NULL;
 }
 
-static void put_u32(ush_sha256_ctx *h, uint32_t v) {
+static void put_u32(ush_hash_t *h, uint32_t v) {
   uint8_t b[4] = {(uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16),
                   (uint8_t)(v >> 24)};
-  ush_sha256_update(h, b, 4);
+  ush_update(h, b, 4);
 }
 
-static void put_u64(ush_sha256_ctx *h, uint64_t v) {
+static void put_u64(ush_hash_t *h, uint64_t v) {
+  uint8_t b[8];
   for (int i = 0; i < 8; i++)
-    ush_sha256_update(h, &(uint8_t){(uint8_t)(v >> (8 * i))}, 1);
+    b[i] = (uint8_t)(v >> (8 * i));
+  ush_update(h, b, 8);
 }
 
-static void put_varint(ush_sha256_ctx *h, uint64_t v) {
+static void put_varint(ush_hash_t *h, uint64_t v) {
   uint8_t b[9];
   size_t n;
   if (v < 0xfd) {
@@ -201,75 +241,75 @@ static void put_varint(ush_sha256_ctx *h, uint64_t v) {
       b[1 + i] = (uint8_t)(v >> (8 * i));
     n = 9;
   }
-  ush_sha256_update(h, b, n);
+  ush_update(h, b, n);
 }
 
-static void put_script(ush_sha256_ctx *h, const uint8_t *script, size_t len) {
+static void put_script(ush_hash_t *h, const uint8_t *script, size_t len) {
   put_varint(h, len);
   if (len)
-    ush_sha256_update(h, script, len);
+    ush_update(h, script, len);
 }
 
-static void hash_prevouts(const ush_tx *tx, uint8_t out[32]) {
-  ush_sha256_ctx h;
-  ush_sha256_init(&h);
+static int hash_prevouts(const ush_tx *tx, uint8_t out[32]) {
+  ush_hash_t h;
+  ush_init(&h);
   for (size_t i = 0; i < tx->nin; i++) {
-    ush_sha256_update(&h, tx->in[i].txid, 32);
+    ush_update(&h, tx->in[i].txid, 32);
     put_u32(&h, tx->in[i].vout);
   }
-  ush_sha256_final(&h, out);
+  return ush_final(&h, out);
 }
 
-static void hash_amounts(const ush_spent *spent, size_t n, uint8_t out[32]) {
-  ush_sha256_ctx h;
-  ush_sha256_init(&h);
+static int hash_amounts(const ush_spent *spent, size_t n, uint8_t out[32]) {
+  ush_hash_t h;
+  ush_init(&h);
   for (size_t i = 0; i < n; i++)
     put_u64(&h, spent[i].value);
-  ush_sha256_final(&h, out);
+  return ush_final(&h, out);
 }
 
-static void hash_script_pubkeys(const ush_spent *spent, size_t n,
-                                uint8_t out[32]) {
-  ush_sha256_ctx h;
-  ush_sha256_init(&h);
+static int hash_script_pubkeys(const ush_spent *spent, size_t n,
+                               uint8_t out[32]) {
+  ush_hash_t h;
+  ush_init(&h);
   for (size_t i = 0; i < n; i++)
     put_script(&h, spent[i].script, spent[i].script_len);
-  ush_sha256_final(&h, out);
+  return ush_final(&h, out);
 }
 
-static void hash_sequence(const ush_tx *tx, uint8_t out[32]) {
-  ush_sha256_ctx h;
-  ush_sha256_init(&h);
+static int hash_sequence(const ush_tx *tx, uint8_t out[32]) {
+  ush_hash_t h;
+  ush_init(&h);
   for (size_t i = 0; i < tx->nin; i++)
     put_u32(&h, tx->in[i].sequence);
-  ush_sha256_final(&h, out);
+  return ush_final(&h, out);
 }
 
-static void hash_outputs(const ush_tx *tx, uint8_t out[32]) {
-  ush_sha256_ctx h;
-  ush_sha256_init(&h);
+static int hash_outputs(const ush_tx *tx, uint8_t out[32]) {
+  ush_hash_t h;
+  ush_init(&h);
   for (size_t i = 0; i < tx->nout; i++) {
     put_u64(&h, tx->out[i].value);
     put_script(&h, tx->out[i].script, tx->out[i].script_len);
   }
-  ush_sha256_final(&h, out);
+  return ush_final(&h, out);
 }
 
-static void hash_output(const ush_out *out, uint8_t h[32]) {
-  ush_sha256_ctx ctx;
-  ush_sha256_init(&ctx);
+static int hash_output(const ush_out *out, uint8_t h_out[32]) {
+  ush_hash_t ctx;
+  ush_init(&ctx);
   put_u64(&ctx, out->value);
   put_script(&ctx, out->script, out->script_len);
-  ush_sha256_final(&ctx, h);
+  return ush_final(&ctx, h_out);
 }
 
-void ush_tapleaf_hash(const uint8_t *script, size_t len, uint8_t out[32]) {
-  ush_sha256_ctx h;
-  ush_sha256_tagged_init(&h, "TapLeaf");
+int ush_tapleaf_hash(const uint8_t *script, size_t len, uint8_t out[32]) {
+  ush_hash_t h;
+  ush_tagged_init(&h, "TapLeaf");
   uint8_t version = 0xC0;
-  ush_sha256_update(&h, &version, 1);
+  ush_update(&h, &version, 1);
   put_script(&h, script, len);
-  ush_sha256_final(&h, out);
+  return ush_final(&h, out);
 }
 
 int ush_sighash(const uint8_t *rawtx, size_t rawtx_len, unsigned in_idx,
@@ -278,7 +318,7 @@ int ush_sighash(const uint8_t *rawtx, size_t rawtx_len, unsigned in_idx,
                 const ush_spent *spent, size_t nspent, uint8_t out[32],
                 char *err, size_t errlen) {
   ush_tx tx;
-  ush_sha256_ctx h;
+  ush_hash_t h;
   uint8_t tmp[32];
   unsigned sh = hash_type & 0x1f;
   int acp = (hash_type & 0x80) != 0;
@@ -286,6 +326,7 @@ int ush_sighash(const uint8_t *rawtx, size_t rawtx_len, unsigned in_idx,
 
   if (parse_tx(rawtx, rawtx_len, &tx) != 0)
     return fail(err, errlen, "bad transaction");
+  memset(&h, 0, sizeof(h)); /* inactive until ush_tagged_init below */
   if (in_idx >= tx.nin) {
     fail(err, errlen, "input index out of range");
     goto done;
@@ -303,36 +344,51 @@ int ush_sighash(const uint8_t *rawtx, size_t rawtx_len, unsigned in_idx,
     goto done;
   }
 
-  ush_sha256_tagged_init(&h, "UnifiedSighash");
-  ush_sha256_update(&h, (const uint8_t *)"\x00", 1);
+  ush_tagged_init(&h, "UnifiedSighash");
+  ush_update(&h, (const uint8_t *)"\x00", 1);
   {
     uint8_t ht = (uint8_t)hash_type;
-    ush_sha256_update(&h, &ht, 1);
+    ush_update(&h, &ht, 1);
   }
   put_u32(&h, tx.version);
   put_u32(&h, tx.locktime);
-  ush_sha256_update(&h, (const uint8_t *)"\x00", 1);
+  ush_update(&h, (const uint8_t *)"\x00", 1);
 
   if (!acp) {
-    hash_prevouts(&tx, tmp);
-    ush_sha256_update(&h, tmp, 32);
-    hash_amounts(spent, nspent, tmp);
-    ush_sha256_update(&h, tmp, 32);
-    hash_script_pubkeys(spent, nspent, tmp);
-    ush_sha256_update(&h, tmp, 32);
-    hash_sequence(&tx, tmp);
-    ush_sha256_update(&h, tmp, 32);
+    if (hash_prevouts(&tx, tmp) != 0) {
+      fail(err, errlen, "hash failure");
+      goto done;
+    }
+    ush_update(&h, tmp, 32);
+    if (hash_amounts(spent, nspent, tmp) != 0) {
+      fail(err, errlen, "hash failure");
+      goto done;
+    }
+    ush_update(&h, tmp, 32);
+    if (hash_script_pubkeys(spent, nspent, tmp) != 0) {
+      fail(err, errlen, "hash failure");
+      goto done;
+    }
+    ush_update(&h, tmp, 32);
+    if (hash_sequence(&tx, tmp) != 0) {
+      fail(err, errlen, "hash failure");
+      goto done;
+    }
+    ush_update(&h, tmp, 32);
   }
   if (sh != 2 && sh != 3) {
-    hash_outputs(&tx, tmp);
-    ush_sha256_update(&h, tmp, 32);
+    if (hash_outputs(&tx, tmp) != 0) {
+      fail(err, errlen, "hash failure");
+      goto done;
+    }
+    ush_update(&h, tmp, 32);
   }
   {
     uint8_t st = (uint8_t)script_type;
-    ush_sha256_update(&h, &st, 1);
+    ush_update(&h, &st, 1);
   }
   if (acp) {
-    ush_sha256_update(&h, tx.in[in_idx].txid, 32);
+    ush_update(&h, tx.in[in_idx].txid, 32);
     put_u32(&h, tx.in[in_idx].vout);
     put_u64(&h, spent[in_idx].value);
     put_script(&h, spent[in_idx].script, spent[in_idx].script_len);
@@ -343,7 +399,7 @@ int ush_sighash(const uint8_t *rawtx, size_t rawtx_len, unsigned in_idx,
   if (script_type == 0 || script_type == 1) {
     put_script(&h, script_code, script_code_len);
   } else {
-    ush_sha256_update(&h, (const uint8_t *)"\x00", 1);
+    ush_update(&h, (const uint8_t *)"\x00", 1);
   }
   /* The SINGLE output hash goes here, before the tapscript fields. */
   if (sh == 3) {
@@ -351,24 +407,34 @@ int ush_sighash(const uint8_t *rawtx, size_t rawtx_len, unsigned in_idx,
       fail(err, errlen, "SIGHASH_SINGLE with no matching output");
       goto done;
     }
-    hash_output(&tx.out[in_idx], tmp);
-    ush_sha256_update(&h, tmp, 32);
+    if (hash_output(&tx.out[in_idx], tmp) != 0) {
+      fail(err, errlen, "hash failure");
+      goto done;
+    }
+    ush_update(&h, tmp, 32);
   }
   if (script_type == 3) {
     if (!script_code) {
       fail(err, errlen, "tapscript leaf required");
       goto done;
     }
-    ush_tapleaf_hash(script_code, script_code_len, tmp);
-    ush_sha256_update(&h, tmp, 32);
-    ush_sha256_update(&h, (const uint8_t *)"\x00", 1);
+    if (ush_tapleaf_hash(script_code, script_code_len, tmp) != 0) {
+      fail(err, errlen, "hash failure");
+      goto done;
+    }
+    ush_update(&h, tmp, 32);
+    ush_update(&h, (const uint8_t *)"\x00", 1);
     static const uint8_t ff[4] = {0xff, 0xff, 0xff, 0xff};
-    ush_sha256_update(&h, ff, 4);
+    ush_update(&h, ff, 4);
   }
-  ush_sha256_final(&h, out);
+  if (ush_final(&h, out) != 0) {
+    fail(err, errlen, "hash failure");
+    goto done;
+  }
   rc = 0;
 
 done:
+  crypto_sha256_abort(&h.c);
   free_tx(&tx);
   return rc;
 }

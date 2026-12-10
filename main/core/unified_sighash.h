@@ -17,9 +17,10 @@ typedef struct {
  *
  * Returns 0 on success, -1 on a parse/argument error (message in err).
  */
-/* TapLeaf hash of a tapscript leaf, for matching PSBT leaf hashes. */
-void ush_tapleaf_hash(const uint8_t *script, size_t script_len,
-                      uint8_t out[32]);
+/* TapLeaf hash of a tapscript leaf, for matching PSBT leaf hashes.
+ * Returns 0 on success, -1 on a hash failure. */
+int ush_tapleaf_hash(const uint8_t *script, size_t script_len,
+                     uint8_t out[32]);
 
 int ush_sighash(const uint8_t *rawtx, size_t rawtx_len, unsigned in_idx,
                 unsigned script_type, unsigned hash_type,

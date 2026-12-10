@@ -105,7 +105,8 @@ TARGET_REG_PARSE = $(OUT)/test_registry_parse
 
 PSBT_C_SRCS = ../psbt_audit.c ../psbt_classify.c ../psbt_sign.c
 PSBT_SRC = $(PSBT_C_SRCS) ../psbt_internal.h ../key.h $(PSBT_H) \
-	../unified_sighash.c ../unified_sha256.c ../unified_sighash.h ../unified_sha256.h
+	../unified_sighash.c ../unified_sighash.h ../crypto_utils.c \
+	../crypto_utils.h
 SRCS_PSBT_CLASSIFY = test_psbt_classify.c
 TARGET_PSBT_CLASSIFY = $(OUT)/test_psbt_classify
 PSBT_KEY_OBJ = $(OUT)/test_psbt_key.o
@@ -224,11 +225,12 @@ TARGET_MULTISIG_SETUP = $(OUT)/test_multisig_setup
 MULTISIG_SETUP_SRC = ../multisig_setup.c ../multisig_setup.h
 
 $(TARGET_UNIFIED): $(SRCS_UNIFIED) test_unified_sighash_vectors.c \
-	../unified_sighash.c ../unified_sha256.c ../unified_sighash.h \
-	../unified_sha256.h
-	$(CC) $(CFLAGS) $(TEST_INCS) -o $@ $(SRCS_UNIFIED) \
-		test_unified_sighash_vectors.c \
-		../unified_sighash.c ../unified_sha256.c
+	../unified_sighash.c ../unified_sighash.h ../crypto_utils.c \
+	../crypto_utils.h
+	$(CC) $(CFLAGS) $(KEF_INCS) -o $@ $(SRCS_UNIFIED) \
+		test_unified_sighash_vectors.c ../unified_sighash.c \
+		../crypto_utils.c ../entropy_pool.c stubs/esp_hw_stub.c \
+		$(HOST_PBKDF2) -lmbedcrypto
 
 all: $(TARGET_DERIV) $(TARGET_SS_PARSE) $(TARGET_SS_WHITELISTED) $(TARGET_SS_REGEN) $(TARGET_PSB) $(TARGET_REG_MATCH) $(TARGET_REG_PARSE) $(TARGET_PSBT_CLASSIFY) $(TARGET_MS_POLICY) $(TARGET_BIP322) $(TARGET_ESTIMATED_ENTROPY) $(TARGET_UTF8) $(TARGET_PIN_ATTEMPT) $(TARGET_KEF) $(TARGET_PSBT_PARSE) $(TARGET_FW_UPDATE) $(TARGET_DESC_VALIDATOR) $(TARGET_STORAGE) $(TARGET_KEY) $(TARGET_CRYPTO_UTILS) $(TARGET_PBKDF2) $(TARGET_BIP138_KEYS) $(TARGET_BIP138_BACKUP) $(TARGET_MULTISIG_SETUP) $(TARGET_ADDRESS_MATCH) $(TARGET_DESCRIPTOR_TEXT) $(TARGET_MESSAGE_SIGN) $(TARGET_WALLY_DESCRIPTOR) $(TARGET_SEEDQR) $(TARGET_MNEMONIC_WORDS) $(TARGET_DESCRIPTOR_BRANCH) $(TARGET_SELF_TEST) $(TARGET_UNIFIED)
 
@@ -265,7 +267,7 @@ $(PSBT_KEY_OBJ): $(KEY_SRC) $(LIBWALLY)
 	$(CC) $(CFLAGS) $(TEST_INCS) -Dkey_get_fingerprint=key_get_fingerprint_raw -c -o $@ ../key.c
 
 $(TARGET_PSBT_CLASSIFY): $(SRCS_PSBT_CLASSIFY) ../settings.h $(PSBT_SRC) ../psbt_gate.c ../psbt_gate.h $(SS_SRC) $(KEY_SRC) $(REGISTRY_SRC) $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) $(DESCRIPTOR_CHECKSUM_SRC) $(DESCRIPTOR_PARSE_SRC) $(LIBWALLY) $(PSBT_KEY_OBJ) $(CRYPTO_INIT_LIB)
-	$(CC) $(CFLAGS) $(TEST_INCS) -DPSBT_TESTING -Wl,--wrap=malloc -Wl,--wrap=wally_psbt_signing_cache_disable -Wl,--wrap=wally_descriptor_to_script -o $@ $(SRCS_PSBT_CLASSIFY) $(PSBT_KEY_OBJ) ../ss_whitelist.c ../registry.c $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) $(PSBT_C_SRCS) ../psbt_gate.c ../bip32_path.c ../script_templates.c ../descriptor_checksum.c ../descriptor_parse.c ../unified_sighash.c ../unified_sha256.c $(CRYPTO_INIT_LIB) $(LIBWALLY) -lmbedcrypto
+	$(CC) $(CFLAGS) $(KEF_INCS) -DPSBT_TESTING -Wl,--wrap=malloc -Wl,--wrap=wally_psbt_signing_cache_disable -Wl,--wrap=wally_descriptor_to_script -o $@ $(SRCS_PSBT_CLASSIFY) $(PSBT_KEY_OBJ) ../ss_whitelist.c ../registry.c $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) $(PSBT_C_SRCS) ../psbt_gate.c ../bip32_path.c ../script_templates.c ../descriptor_checksum.c ../descriptor_parse.c ../unified_sighash.c ../crypto_utils.c ../entropy_pool.c stubs/esp_hw_stub.c $(HOST_PBKDF2) $(CRYPTO_INIT_LIB) $(LIBWALLY) -lmbedcrypto
 
 $(TARGET_PSBT_PARSE): $(SRCS_PSBT_PARSE) ../psbt_parse.c $(PSBT_H) $(LIBWALLY)
 	$(CC) $(CFLAGS) $(TEST_INCS) -o $@ $(SRCS_PSBT_PARSE) ../psbt_parse.c $(LIBWALLY) -lmbedcrypto
@@ -395,10 +397,12 @@ FUZZ_TARGETS = $(OUT)/fuzz_psbt $(OUT)/fuzz_descriptor $(OUT)/fuzz_text
 FUZZ_ITERATIONS ?= 20000
 
 $(OUT)/fuzz_psbt: $(FUZZ_DIR)/fuzz_psbt.c $(FUZZ_DIR)/fuzz_stubs.c $(FUZZ_DEPS) $(PSBT_SRC) $(REGISTRY_SRC) $(SS_SRC) $(KEY_SRC) $(BIP322_SRC) ../psbt_parse.c
-	$(CC) $(CFLAGS) $(TEST_INCS) -o $@ $(FUZZ_DIR)/fuzz_psbt.c $(FUZZ_DIR)/fuzz_stubs.c $(FUZZ_MAIN) \
+	$(CC) $(CFLAGS) $(KEF_INCS) -o $@ $(FUZZ_DIR)/fuzz_psbt.c $(FUZZ_DIR)/fuzz_stubs.c $(FUZZ_MAIN) \
 		$(PSBT_C_SRCS) ../psbt_parse.c ../bip322.c ../message_sign.c ../key.c ../registry.c \
 		../ss_whitelist.c ../bip32_path.c ../script_templates.c ../descriptor_checksum.c \
-		../descriptor_parse.c ../unified_sighash.c ../unified_sha256.c $(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) \
+		../descriptor_parse.c ../unified_sighash.c ../crypto_utils.c \
+		../entropy_pool.c stubs/esp_hw_stub.c $(HOST_PBKDF2) \
+		$(REGISTRY_PERSIST_STUB_SRC) $(VALIDATOR_KEYED_STUB_SRC) \
 		$(LIBWALLY) -lmbedcrypto
 
 $(OUT)/fuzz_descriptor: $(FUZZ_DIR)/fuzz_descriptor.c $(FUZZ_DIR)/fuzz_stubs.c $(FUZZ_DEPS) $(DESC_VALIDATOR_SRC) $(REGISTRY_SRC) $(SS_SRC) $(KEY_SRC)

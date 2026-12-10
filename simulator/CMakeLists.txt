@@ -184,7 +184,6 @@ set(APP_CORE_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_classify.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_sign.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/unified_sighash.c
-    ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/unified_sha256.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_gate.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_parse.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/core/psbt_review.c

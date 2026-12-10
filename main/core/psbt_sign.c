@@ -385,7 +385,8 @@ static const uint8_t *unified_leaf_script(const struct wally_psbt_input *inp,
     uint8_t hash[32];
     if (!item->key_len || (item->key[0] & 0xFE) != 0xC0)
       continue; /* not a tapscript leaf */
-    ush_tapleaf_hash(script, script_len, hash);
+    if (ush_tapleaf_hash(script, script_len, hash) != 0)
+      continue; /* hash failure: treat as no match */
     if (memcmp(hash, leaf_hash, sizeof(hash)) == 0) {
       *len = script_len;
       return script;
