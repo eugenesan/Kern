@@ -117,7 +117,8 @@ static void entered_chip_clicked_cb(lv_event_t *e) {
   int idx = (int)(intptr_t)lv_event_get_user_data(e);
   /* Second tap on the selected word inserts an empty word before
    * it and starts editing the inserted slot. */
-  if (s.editing_existing && idx == s.current_word_index) {
+  if (s.editing_existing && idx == s.current_word_index &&
+      s.entered_words[idx][0] != '\0') {
     insert_empty_before(idx);
     return;
   }

@@ -92,7 +92,6 @@ static void jump_to_word(int index);
 static void cancel_edit(void);
 static void delete_current_word(void);
 static void refresh_entered_panel(void);
-static void insert_empty_before(int index);
 static bool is_checksum_valid(void);
 static bool recalculate_last_word(void);
 static void update_checksum_ui(void);
@@ -397,20 +396,17 @@ static void entered_chip_clicked_cb(lv_event_t *e) {
   /* The release after a long-press can deliver a click on the
    * recreated chip under the finger (the delete handler rebuilds
    * the panel, resetting LVGL's press tracking); swallow it so a
-   * delete never turns into a second-tap insert.  Cleared on the
+   * delete never turns into an unwanted jump.  Cleared on the
    * next press, so genuine taps are unaffected. */
   if (s.chip_long_press_done) {
     s.chip_long_press_done = false;
     return;
   }
-  int idx = (int)(intptr_t)lv_event_get_user_data(e);
-  /* Second tap on the selected word inserts an empty word before
-   * it and starts editing the inserted slot. */
-  if (idx == s.editing_word_index) {
-    insert_empty_before(idx);
-    return;
-  }
-  jump_to_word(idx);
+  /* No insert-on-second-tap in the editor: the selected chip staying
+   * tap-active after a delete-last-clear made accidental inserts
+   * (list growing 12 -> 13) too easy.  Insert remains available
+   * during manual entry, where a forgotten word is the use case. */
+  jump_to_word((int)(intptr_t)lv_event_get_user_data(e));
 }
 
 /* Long-press on a word removes it from the list.  (Long-press
@@ -492,31 +488,6 @@ static void refresh_entered_panel(void) {
 }
 
 /* ---------- Editing words from the panel ---------- */
-
-/* Second tap on the selected word: insert an empty word before
- * it.  The word list is variable-length: total_words grows by one
- * (later words shift right), the grid rebuilds on return. */
-static void insert_empty_before(int index) {
-  if (index != s.editing_word_index || index < 0 ||
-      index >= s.total_words || s.total_words >= 24)
-    return;
-
-  for (int i = s.total_words; i > index; i--)
-    snprintf(s.entered_words[i], sizeof(s.entered_words[0]), "%s",
-             s.entered_words[i - 1]);
-  secure_memzero(s.entered_words[index], sizeof(s.entered_words[0]));
-  s.total_words++;
-  s.last_edited_index = index;
-  s.fingerprint_cached = false;
-  for (int i = 0; i < s.grid_total_words; i++)
-    update_word_label(i);
-
-  bip39_filter_clear_last_word_cache();
-  secure_memzero(s.edit_original, sizeof(s.edit_original));
-  secure_memzero(s.current_prefix, sizeof(s.current_prefix));
-  s.prefix_len = 0;
-  update_keyboard_state();
-}
 
 /* Tap an entered word: bring it into the edit line and make it the
  * editing target.  The stored word is untouched until apply. */
