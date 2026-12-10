@@ -11,15 +11,14 @@
 #include "../../utils/secure_mem.h"
 #include "../../utils/session_cleanup.h"
 #include "../shared/mnemonic_editor.h"
+#include "kern_wally.h"
 #include <lvgl.h>
 #include <stdio.h>
 #include <string.h>
+#include <wally_bip39.h>
+#include <wally_core.h>
 
-typedef enum {
-  MODE_WORD_COUNT_SELECT,
-  MODE_KEYBOARD_INPUT,
-  MODE_WORD_SELECT
-} input_mode_t;
+typedef enum { MODE_WORD_COUNT_SELECT, MODE_KEYBOARD_INPUT } input_mode_t;
 
 #define MAX_MNEMONIC_LEN 256
 
@@ -28,11 +27,18 @@ static struct {
   lv_obj_t *back_btn;
   ui_menu_t *current_menu;
   ui_keyboard_t *keyboard;
+  lv_obj_t *entered_panel;
+  bool chip_long_press_done;
   void (*return_callback)(void);
   void (*success_callback)(void);
 
   int total_words;
   int current_word_index;
+  /* Words in the entered list.  current_word_index is the frontier
+   * (== entered_count) while typing a new word, or the index of an
+   * existing word while editing_existing. */
+  int entered_count;
+  bool editing_existing;
   char entered_words[24][16];
   char current_prefix[BIP39_MAX_PREFIX_LEN + 1];
   int prefix_len;
@@ -40,24 +46,27 @@ static struct {
   const char *filtered_words[BIP39_MAX_FILTERED_WORDS];
   int filtered_count;
   input_mode_t current_mode;
-  char pending_word[16];
   bool checksum_filter_mode;
   bool word_count_preselected;
 } s;
 
-static void word_confirmation_cb(bool confirmed, void *user_data);
 static void create_word_count_menu(void);
 static void create_keyboard_input(void);
-static void create_word_select_menu(void);
 static void update_keyboard_state(void);
 static void filter_words_by_prefix(void);
 static void on_word_count_selected(int word_count);
 static void keyboard_callback(char key);
-static void word_selected_cb(void);
-static void back_to_keyboard_cb(void);
+static void apply_current_word(const char *word);
+static void suggestion_cb(const char *word);
 static void back_cb(void);
 static void finish_mnemonic(void);
 static void cleanup_ui(void);
+static void jump_to_word(int index);
+static void cancel_edit(void);
+static void delete_current_word(void);
+static void refresh_entered_panel(void);
+static void insert_empty_before(int index);
+static int first_hole(void);
 
 static void filter_words_by_prefix(void) {
   if (s.checksum_filter_mode && s.current_word_index == s.total_words - 1) {
@@ -72,6 +81,10 @@ static void filter_words_by_prefix(void) {
 }
 
 static void cleanup_ui(void) {
+  if (s.entered_panel) {
+    lv_obj_del(s.entered_panel);
+    s.entered_panel = NULL;
+  }
   if (s.back_btn) {
     lv_obj_del(s.back_btn);
     s.back_btn = NULL;
@@ -86,58 +99,292 @@ static void cleanup_ui(void) {
   }
 }
 
-static void show_word_confirmation(const char *word) {
-  strncpy(s.pending_word, word, sizeof(s.pending_word) - 1);
-  s.pending_word[sizeof(s.pending_word) - 1] = '\0';
+/* ---------- Entered-words panel (above the edit line) ---------- */
 
-  char msg[64];
-  snprintf(msg, sizeof(msg), "Word %d: %s", s.current_word_index + 1, word);
-
-  dialog_show_confirm(msg, word_confirmation_cb, NULL, DIALOG_STYLE_OVERLAY);
-  secure_memzero(msg, sizeof(msg));
+static void entered_chip_clicked_cb(lv_event_t *e) {
+  /* The release after a long-press can deliver a click on the
+   * recreated chip under the finger (the delete handler rebuilds
+   * the panel, resetting LVGL's press tracking); swallow it so a
+   * delete never turns into a second-tap insert.  Cleared on the
+   * next press, so genuine taps are unaffected. */
+  if (s.chip_long_press_done) {
+    s.chip_long_press_done = false;
+    return;
+  }
+  int idx = (int)(intptr_t)lv_event_get_user_data(e);
+  /* Second tap on the selected word inserts an empty word before
+   * it and starts editing the inserted slot. */
+  if (s.editing_existing && idx == s.current_word_index &&
+      s.entered_words[idx][0] != '\0') {
+    insert_empty_before(idx);
+    return;
+  }
+  jump_to_word(idx);
 }
 
-static void word_confirmation_cb(bool confirmed, void *user_data) {
-  (void)user_data;
+/* Long-press on a word removes it from the list.  (Long-press
+ * rather than swipe: slower touch panels may not register fast
+ * swipes reliably.) */
+static void entered_chip_pressed_cb(lv_event_t *e) {
+  (void)e;
+  s.chip_long_press_done = false;
+}
 
-  if (confirmed) {
-    snprintf(s.entered_words[s.current_word_index], sizeof(s.entered_words[0]),
-             "%s", s.pending_word);
-    s.current_word_index++;
-    s.prefix_len = 0;
-    secure_memzero(s.current_prefix, sizeof(s.current_prefix));
-    secure_memzero(s.pending_word, sizeof(s.pending_word));
-    cleanup_ui();
+static void entered_chip_long_cb(lv_event_t *e) {
+  s.chip_long_press_done = true;
+  jump_to_word((int)(intptr_t)lv_event_get_user_data(e));
+  delete_current_word();
+}
 
-    if (s.current_word_index >= s.total_words) {
-      finish_mnemonic();
-    } else {
-      // Clear cache when moving to last word so it gets recalculated
-      if (s.checksum_filter_mode && s.current_word_index == s.total_words - 1) {
-        bip39_filter_clear_last_word_cache();
-      }
-      create_keyboard_input();
-    }
+static void create_entered_panel(void) {
+  s.entered_panel = lv_obj_create(s.screen);
+  lv_obj_set_width(s.entered_panel, LV_PCT(96));
+  lv_obj_set_flex_flow(s.entered_panel, LV_FLEX_FLOW_ROW_WRAP);
+  lv_obj_set_style_pad_all(s.entered_panel, theme_key_gap(), 0);
+  lv_obj_set_style_pad_column(s.entered_panel, theme_button_spacing(), 0);
+  lv_obj_set_style_pad_row(s.entered_panel, theme_button_spacing(), 0);
+  lv_obj_set_style_border_width(s.entered_panel, 0, 0);
+  theme_apply_transparent_container(s.entered_panel);
+  lv_obj_set_scroll_dir(s.entered_panel, LV_DIR_VER);
+  lv_obj_set_scrollbar_mode(s.entered_panel, LV_SCROLLBAR_MODE_OFF);
+
+  /* Fill the whole gap between title and edit line, anchored
+   * below the title (set height before aligning so the panel can
+   * never grow down over the edit line).  Content scrolls when
+   * it exceeds the gap. */
+  lv_obj_update_layout(s.screen);
+  lv_obj_t *input = ui_keyboard_get_input_obj(s.keyboard);
+  int32_t chip_h = theme_chip_height();
+  /* Panel top must also clear the corner back button (bottom edge at
+   * small_padding + corner height): the panel spans 96% of the width,
+   * so its first chip row would otherwise graze the button. */
+  int32_t panel_top = lv_obj_get_y(s.keyboard->title_label) +
+                      lv_obj_get_height(s.keyboard->title_label) +
+                      theme_default_padding();
+  int32_t corner_bottom = theme_small_padding() + theme_corner_button_height() +
+                          theme_small_padding();
+  if (panel_top < corner_bottom)
+    panel_top = corner_bottom;
+  int32_t gap = lv_obj_get_y(input) - theme_default_padding() - panel_top;
+
+  if (gap < chip_h) {
+    lv_obj_add_flag(s.entered_panel, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_height(s.entered_panel, 0);
   } else {
-    secure_memzero(s.pending_word, sizeof(s.pending_word));
-    if (s.current_menu) {
-      ui_menu_destroy(s.current_menu);
-      s.current_menu = NULL;
-    }
-
-    if (s.keyboard) {
-      ui_keyboard_show(s.keyboard);
-      update_keyboard_state();
-    } else {
-      create_keyboard_input();
-    }
+    lv_obj_set_height(s.entered_panel, gap);
+    /* Anchor to the edit line (screen-centred), not the title
+     * (which sits right of the back button and would shift the
+     * whole panel ~7% sideways). */
+    lv_obj_align_to(s.entered_panel, input, LV_ALIGN_OUT_TOP_MID, 0,
+                    -theme_default_padding());
   }
 }
+
+static void refresh_entered_panel(void) {
+  if (!s.entered_panel)
+    return;
+
+  while (lv_obj_get_child_count(s.entered_panel) > 0)
+    lv_obj_del(lv_obj_get_child(s.entered_panel, 0));
+
+  for (int i = 0; i < s.entered_count; i++) {
+    lv_obj_t *btn = lv_btn_create(s.entered_panel);
+    lv_obj_set_height(btn, theme_chip_height());
+    theme_apply_touch_button(btn, false);
+    lv_obj_set_style_pad_all(btn, 0, 0);
+    lv_obj_set_style_border_width(btn, 0, 0);
+    bool highlighted = s.editing_existing && i == s.current_word_index;
+    if (highlighted)
+      lv_obj_set_style_bg_color(btn, highlight_color(), 0);
+    lv_obj_add_event_cb(btn, entered_chip_pressed_cb, LV_EVENT_PRESSED, NULL);
+    lv_obj_add_event_cb(btn, entered_chip_clicked_cb, LV_EVENT_CLICKED,
+                        (void *)(intptr_t)i);
+    lv_obj_add_event_cb(btn, entered_chip_long_cb, LV_EVENT_LONG_PRESSED,
+                        (void *)(intptr_t)i);
+
+    lv_obj_t *label = lv_label_create(btn);
+    lv_label_set_text(label,
+                      s.entered_words[i][0] ? s.entered_words[i] : "_ _");
+    lv_obj_set_style_text_font(label, theme_font_small(), 0);
+    lv_obj_set_style_text_color(label,
+                                highlighted ? bg_color() : primary_color(), 0);
+    lv_obj_center(label);
+  }
+}
+
+/* ---------- Editing entered words ---------- */
+
+/* First empty slot inside the entered list (an inserted word not
+ * yet filled), or -1. */
+static int first_hole(void) {
+  for (int i = 0; i < s.entered_count; i++)
+    if (!s.entered_words[i][0])
+      return i;
+  return -1;
+}
+
+/* Second tap on the selected word: insert an empty word before it
+ * (later words shift right) and start editing the inserted slot.
+ * Only while the list is still growing towards total_words. */
+static void insert_empty_before(int index) {
+  if (!s.editing_existing || s.current_word_index != index ||
+      s.entered_count >= s.total_words)
+    return;
+
+  for (int i = s.entered_count; i > index; i--)
+    snprintf(s.entered_words[i], sizeof(s.entered_words[0]), "%s",
+             s.entered_words[i - 1]);
+  secure_memzero(s.entered_words[index], sizeof(s.entered_words[0]));
+  s.entered_count++;
+
+  bip39_filter_clear_last_word_cache();
+  secure_memzero(s.current_prefix, sizeof(s.current_prefix));
+  s.prefix_len = 0;
+  update_keyboard_state();
+}
+
+/* Tap an entered word: load it into the edit line.  The stored word
+ * is untouched until a candidate/OK applies, so Cancel (or jumping
+ * to another word) discards the in-progress edit cleanly. */
+static void jump_to_word(int index) {
+  if (index < 0 || index >= s.entered_count)
+    return;
+  if (s.editing_existing && index == s.current_word_index)
+    return;
+
+  s.editing_existing = true;
+  s.current_word_index = index;
+  bip39_filter_clear_last_word_cache();
+  strncpy(s.current_prefix, s.entered_words[index], BIP39_MAX_PREFIX_LEN);
+  s.current_prefix[BIP39_MAX_PREFIX_LEN] = '\0';
+  s.prefix_len = (int)strlen(s.current_prefix);
+  update_keyboard_state();
+}
+
+/* Cancel: restore the original word (it was never overwritten) and
+ * return to the frontier word; on a new word just clear the line. */
+static void cancel_edit(void) {
+  if (s.editing_existing) {
+    s.editing_existing = false;
+    secure_memzero(s.current_prefix, sizeof(s.current_prefix));
+    s.prefix_len = 0;
+    if (s.entered_count >= s.total_words) {
+      int hole = first_hole();
+      if (hole >= 0) {
+        /* An inserted empty word still needs filling. */
+        s.editing_existing = true;
+        s.current_word_index = hole;
+      } else {
+        cleanup_ui();
+        finish_mnemonic();
+        return;
+      }
+    } else {
+      s.current_word_index = s.entered_count;
+    }
+  } else {
+    secure_memzero(s.current_prefix, sizeof(s.current_prefix));
+    s.prefix_len = 0;
+  }
+  update_keyboard_state();
+}
+
+/* Delete: remove the edited word from the entered list (later
+ * words shift up) and clear the edit line; on a new word just
+ * clear the line. */
+static void delete_current_word(void) {
+  if (s.editing_existing) {
+    int idx = s.current_word_index;
+    for (int i = idx; i + 1 < s.entered_count; i++)
+      snprintf(s.entered_words[i], sizeof(s.entered_words[0]), "%s",
+               s.entered_words[i + 1]);
+    s.entered_count--;
+    secure_memzero(s.entered_words[s.entered_count],
+                   sizeof(s.entered_words[0]));
+    s.editing_existing = false;
+    s.current_word_index = s.entered_count;
+    bip39_filter_clear_last_word_cache();
+  }
+  secure_memzero(s.current_prefix, sizeof(s.current_prefix));
+  s.prefix_len = 0;
+  update_keyboard_state();
+}
+
+/* A candidate tap (or OK on an unambiguous prefix) sets the word
+ * and advances immediately -- no confirmation dialog.  Mistaps are
+ * corrected by tapping the word in the entered panel (or stepping
+ * back with backspace) and editing it in place. */
+static void apply_current_word(const char *word) {
+  if (!word || s.current_word_index < 0 ||
+      s.current_word_index >= s.total_words)
+    return;
+
+  bool was_editing = s.editing_existing;
+  snprintf(s.entered_words[s.current_word_index], sizeof(s.entered_words[0]),
+           "%s", word);
+  s.prefix_len = 0;
+  secure_memzero(s.current_prefix, sizeof(s.current_prefix));
+
+  if (was_editing) {
+    /* Replace in place, then return to the frontier (or finish
+     * when the list was already complete, holes filled first). */
+    s.editing_existing = false;
+    cleanup_ui();
+    int hole = first_hole();
+    if (s.entered_count >= s.total_words && hole < 0) {
+      finish_mnemonic();
+    } else if (hole >= 0 && s.entered_count >= s.total_words) {
+      s.editing_existing = true;
+      s.current_word_index = hole;
+      create_keyboard_input();
+    } else {
+      bip39_filter_clear_last_word_cache();
+      s.current_word_index = s.entered_count;
+      create_keyboard_input();
+    }
+    return;
+  }
+
+  s.entered_count = s.current_word_index + 1;
+  s.current_word_index++;
+  cleanup_ui();
+
+  if (s.current_word_index >= s.total_words && first_hole() < 0) {
+    finish_mnemonic();
+  } else if (s.current_word_index >= s.total_words) {
+    s.editing_existing = true;
+    s.current_word_index = first_hole();
+    create_keyboard_input();
+  } else {
+    // Clear cache when moving to last word so it gets recalculated
+    if (s.checksum_filter_mode && s.current_word_index == s.total_words - 1) {
+      bip39_filter_clear_last_word_cache();
+    }
+    create_keyboard_input();
+  }
+}
+
+static void suggestion_cb(const char *word) { apply_current_word(word); }
 
 static void create_word_count_menu(void) {
   cleanup_ui();
   s.current_mode = MODE_WORD_COUNT_SELECT;
   ui_word_count_selector_create(s.screen, back_cb, on_word_count_selected);
+}
+
+/* Checksum validity of the entered list (complete lists only). */
+static bool entered_list_valid(void) {
+  char mnemonic[MAX_MNEMONIC_LEN];
+  mnemonic[0] = '\0';
+  for (int i = 0; i < s.total_words; i++) {
+    if (i > 0)
+      strncat(mnemonic, " ", sizeof(mnemonic) - strlen(mnemonic) - 1);
+    strncat(mnemonic, s.entered_words[i],
+            sizeof(mnemonic) - strlen(mnemonic) - 1);
+  }
+  bool valid = kern_bip39_mnemonic_validate(NULL, mnemonic) == WALLY_OK;
+  secure_memzero(mnemonic, sizeof(mnemonic));
+  return valid;
 }
 
 static void update_keyboard_state(void) {
@@ -147,12 +394,16 @@ static void update_keyboard_state(void) {
   char title[48];
   bool is_last_word =
       s.checksum_filter_mode && s.current_word_index == s.total_words - 1;
+  /* Once the list is complete, mark checksum validity in the title. */
+  const char *valid_mark = "";
+  if (s.entered_count >= s.total_words && s.total_words > 0)
+    valid_mark = entered_list_valid() ? " " LV_SYMBOL_OK : " " LV_SYMBOL_CLOSE;
   if (is_last_word) {
-    snprintf(title, sizeof(title), "Word %d/%d (checksum)",
-             s.current_word_index + 1, s.total_words);
+    snprintf(title, sizeof(title), "Word %d/%d (chk)%s",
+             s.current_word_index + 1, s.total_words, valid_mark);
   } else {
-    snprintf(title, sizeof(title), "Word %d/%d", s.current_word_index + 1,
-             s.total_words);
+    snprintf(title, sizeof(title), "Word %d/%d%s", s.current_word_index + 1,
+             s.total_words, valid_mark);
   }
   ui_keyboard_set_title(s.keyboard, title);
   ui_keyboard_set_input_text(s.keyboard, s.current_prefix);
@@ -172,10 +423,22 @@ static void update_keyboard_state(void) {
 
   ui_keyboard_set_letters_enabled(s.keyboard, valid_letters);
   ui_keyboard_set_key_enabled(s.keyboard, UI_KB_KEY_BACKSPACE,
-                              s.prefix_len > 0 || s.current_word_index > 0);
-  ui_keyboard_set_ok_enabled(s.keyboard,
-                             s.prefix_len > 0 && match_count > 0 &&
-                                 match_count <= BIP39_MAX_FILTERED_WORDS);
+                              s.prefix_len > 0 || s.editing_existing ||
+                                  s.entered_count > 0);
+  /* OK applies the word only when the prefix is unambiguous;
+   * otherwise the candidate strip below is the selection path. */
+  ui_keyboard_set_ok_enabled(s.keyboard, s.prefix_len > 0 && match_count == 1);
+
+  /* Live Electrum-style candidates: every match (tap applies it
+   * immediately).  Above the displayable cap, keep typing. */
+  filter_words_by_prefix();
+  if (s.prefix_len > 0 && match_count > 0 &&
+      match_count <= BIP39_MAX_FILTERED_WORDS)
+    ui_keyboard_set_suggestions(s.keyboard, s.filtered_words, s.filtered_count);
+  else
+    ui_keyboard_set_suggestions(s.keyboard, NULL, 0);
+
+  refresh_entered_panel();
 }
 
 static void back_confirm_cb(bool confirmed, void *user_data) {
@@ -201,40 +464,22 @@ static void create_keyboard_input(void) {
   s.keyboard = ui_keyboard_create(s.screen, title, keyboard_callback);
   if (!s.keyboard)
     return;
+  ui_keyboard_set_suggestion_cb(s.keyboard, suggestion_cb);
 
   // Back button top-left
   s.back_btn = ui_create_back_button(s.screen, back_btn_cb);
+
+  create_entered_panel();
 
   update_keyboard_state();
   ui_keyboard_show(s.keyboard);
 }
 
-static void create_word_select_menu(void) {
-  cleanup_ui();
-  s.current_mode = MODE_WORD_SELECT;
-  filter_words_by_prefix();
-
-  if (s.filtered_count == 0) {
-    create_keyboard_input();
-    return;
-  }
-
-  char title[64];
-  snprintf(title, sizeof(title), "Select: %s...", s.current_prefix);
-
-  s.current_menu = ui_menu_create(s.screen, title, back_to_keyboard_cb);
-  if (!s.current_menu)
-    return;
-
-  for (int i = 0; i < s.filtered_count; i++) {
-    ui_menu_add_entry(s.current_menu, s.filtered_words[i], word_selected_cb);
-  }
-  ui_menu_show(s.current_menu);
-}
-
 static void on_word_count_selected(int word_count) {
   s.total_words = word_count;
   s.current_word_index = 0;
+  s.entered_count = 0;
+  s.editing_existing = false;
   s.prefix_len = 0;
   secure_memzero(s.current_prefix, sizeof(s.current_prefix));
   secure_memzero(s.entered_words, sizeof(s.entered_words));
@@ -246,50 +491,27 @@ static void keyboard_callback(char key) {
     if (s.prefix_len < BIP39_MAX_PREFIX_LEN) {
       s.current_prefix[s.prefix_len++] = key;
       s.current_prefix[s.prefix_len] = '\0';
-
-      filter_words_by_prefix();
-      if (s.filtered_count == 1) {
-        show_word_confirmation(s.filtered_words[0]);
-      } else {
-        update_keyboard_state();
-      }
+      update_keyboard_state();
     }
   } else if (key == UI_KB_BACKSPACE) {
     if (s.prefix_len > 0) {
       s.prefix_len--;
       s.current_prefix[s.prefix_len] = '\0';
       update_keyboard_state();
-    } else if (s.current_word_index > 0) {
-      s.current_word_index--;
-      strncpy(s.current_prefix, s.entered_words[s.current_word_index],
-              BIP39_MAX_PREFIX_LEN);
-      s.current_prefix[BIP39_MAX_PREFIX_LEN] = '\0';
-      s.prefix_len = strlen(s.current_prefix);
-      secure_memzero(s.entered_words[s.current_word_index],
-                     sizeof(s.entered_words[0]));
-      update_keyboard_state();
+    } else if (s.editing_existing) {
+      /* Backspacing past the loaded word cancels the edit. */
+      cancel_edit();
+    } else if (s.entered_count > 0) {
+      jump_to_word(s.entered_count - 1);
     }
   } else if (key == UI_KB_OK) {
+    /* Enabled only on an unambiguous prefix (see
+     * update_keyboard_state). */
     filter_words_by_prefix();
-    if (s.filtered_count > 0)
-      create_word_select_menu();
+    if (s.filtered_count == 1)
+      apply_current_word(s.filtered_words[0]);
   }
 }
-
-static void word_selected_cb(void) {
-  if (!s.current_menu)
-    return;
-
-  int selected = ui_menu_get_selected(s.current_menu);
-  if (selected < 0 || selected >= s.filtered_count)
-    return;
-
-  const char *word = s.filtered_words[selected];
-  ui_menu_hide(s.current_menu);
-  show_word_confirmation(word);
-}
-
-static void back_to_keyboard_cb(void) { create_keyboard_input(); }
 
 static void back_cb(void) {
   switch (s.current_mode) {
@@ -299,19 +521,14 @@ static void back_cb(void) {
     break;
 
   case MODE_KEYBOARD_INPUT:
-    if (s.prefix_len > 0) {
+    if (s.editing_existing) {
+      cancel_edit();
+    } else if (s.prefix_len > 0) {
       s.prefix_len = 0;
       secure_memzero(s.current_prefix, sizeof(s.current_prefix));
       update_keyboard_state();
-    } else if (s.current_word_index > 0) {
-      s.current_word_index--;
-      strncpy(s.current_prefix, s.entered_words[s.current_word_index],
-              BIP39_MAX_PREFIX_LEN);
-      s.current_prefix[BIP39_MAX_PREFIX_LEN] = '\0';
-      s.prefix_len = strlen(s.current_prefix);
-      secure_memzero(s.entered_words[s.current_word_index],
-                     sizeof(s.entered_words[0]));
-      update_keyboard_state();
+    } else if (s.entered_count > 0) {
+      jump_to_word(s.entered_count - 1);
     } else {
       if (s.word_count_preselected) {
         if (s.return_callback)
@@ -320,10 +537,6 @@ static void back_cb(void) {
         create_word_count_menu();
       }
     }
-    break;
-
-  case MODE_WORD_SELECT:
-    create_keyboard_input();
     break;
   }
 }

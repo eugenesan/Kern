@@ -124,36 +124,66 @@ ui_keyboard_t *ui_keyboard_create(lv_obj_t *parent, const char *title,
   lv_label_set_text(kb->title_label, title ? title : "");
   lv_obj_set_style_text_color(kb->title_label, accent_color(), 0);
   lv_obj_set_style_text_font(kb->title_label, theme_font_large(), 0);
-  lv_obj_align(kb->title_label, LV_ALIGN_TOP_MID, 0, theme_default_padding());
+  /* Keep the title clear of the corner back button: centre it in
+   * the region right of the corner zone instead of the full width
+   * (long titles like "Word 11/11 (checksum) X" otherwise slide
+   * under the button on narrow panels). */
+  lv_label_set_long_mode(kb->title_label, LV_LABEL_LONG_MODE_CLIP);
+  lv_obj_set_width(kb->title_label, theme_screen_width() -
+                                        theme_corner_button_width() -
+                                        theme_small_padding());
+  lv_obj_set_style_text_align(kb->title_label, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_align(kb->title_label, LV_ALIGN_TOP_RIGHT, -theme_small_padding(),
+               theme_default_padding());
 
   kb->input_label = lv_label_create(parent);
   lv_label_set_text(kb->input_label, "_");
   lv_obj_set_style_text_color(kb->input_label, highlight_color(), 0);
   lv_obj_set_style_text_font(kb->input_label, theme_font_medium(), 0);
+  /* Full-width label with centred text: the align_to below resolves
+   * against the suggestion strip's creation-time (pre-layout)
+   * coordinates, which left the edit text offset right of centre. */
+  lv_obj_set_width(kb->input_label, LV_PCT(100));
+  lv_obj_set_style_text_align(kb->input_label, LV_TEXT_ALIGN_CENTER, 0);
+
+  /* Candidate-word strip above the keypad (hidden until
+   * ui_keyboard_set_suggestions() populates it). */
+  kb->suggest_row = lv_obj_create(parent);
+  lv_obj_set_size(kb->suggest_row, LV_PCT(100), theme_chip_height());
+  lv_obj_set_flex_flow(kb->suggest_row, LV_FLEX_FLOW_ROW);
+  lv_obj_set_style_pad_all(kb->suggest_row, 0, 0);
+  lv_obj_set_style_pad_column(kb->suggest_row, theme_button_spacing(), 0);
+  lv_obj_set_style_border_width(kb->suggest_row, 0, 0);
+  theme_apply_transparent_container(kb->suggest_row);
+  lv_obj_add_flag(kb->suggest_row, LV_OBJ_FLAG_HIDDEN);
 
   kb->btnmatrix = lv_buttonmatrix_create(parent);
   lv_buttonmatrix_set_map(kb->btnmatrix, kb_map);
-  /* Half of what remains below the title/input zone (not a flat
-   * 50% of screen): on tall displays a flat 50% makes key rows
-   * enormous.  Three rows minimum. */
+  /* Three rows of standard button height (see
+   * theme_keyboard_height).  The reserved band also covers the
+   * suggestion strip and one line of any page-owned entered-words
+   * panel above the edit line, so the keypad shrinks instead of
+   * overlapping them on short displays. */
   lv_obj_set_size(kb->btnmatrix, LV_PCT(100),
                   theme_keyboard_height(theme_corner_button_height() +
-                                            theme_default_padding() * 2,
+                                            theme_default_padding() * 2 +
+                                            theme_chip_height() * 2 +
+                                            theme_small_padding(),
                                         3));
   lv_obj_align(kb->btnmatrix, LV_ALIGN_BOTTOM_MID, 0, 0);
   theme_apply_btnmatrix(kb->btnmatrix);
   theme_set_btnmatrix_action(kb->btnmatrix, 26);
   theme_set_btnmatrix_action(kb->btnmatrix, 27);
 
-  // Center the input label in the gap between the title and the keypad so it
-  // follows the screen geometry instead of a fixed pixel offset.
-  lv_obj_update_layout(parent);
-  int32_t title_bottom =
-      lv_obj_get_y(kb->title_label) + lv_obj_get_height(kb->title_label);
-  int32_t keypad_top = lv_obj_get_y(kb->btnmatrix);
-  int32_t input_height = lv_obj_get_height(kb->input_label);
-  lv_obj_align(kb->input_label, LV_ALIGN_TOP_MID, 0,
-               title_bottom + (keypad_top - title_bottom - input_height) / 2);
+  /* Bottom-up stack above the keypad: suggestion strip, then the
+   * edit line (input label) directly above it so the word being
+   * typed sits next to the keys.  Page content (entered-words
+   * panel) anchors above the edit line. */
+  lv_obj_align_to(kb->suggest_row, kb->btnmatrix, LV_ALIGN_OUT_TOP_MID, 0,
+                  -theme_small_padding());
+  lv_obj_align_to(kb->input_label, kb->suggest_row, LV_ALIGN_OUT_TOP_MID, 0,
+                  -theme_default_padding());
+  lv_obj_set_x(kb->input_label, 0); /* centred text: pin box to parent left */
 
   lv_obj_add_event_cb(kb->btnmatrix, kb_event_handler, LV_EVENT_VALUE_CHANGED,
                       kb);
@@ -216,12 +246,78 @@ void ui_keyboard_set_ok_enabled(ui_keyboard_t *kb, bool enabled) {
   ui_keyboard_set_key_enabled(kb, UI_KB_KEY_OK, enabled);
 }
 
+static void suggestion_chip_cb(lv_event_t *e) {
+  ui_keyboard_t *kb = (ui_keyboard_t *)lv_event_get_user_data(e);
+  /* Current target, not event target: with tight chips the label
+   * child fills the button and becomes the hit target. */
+  lv_obj_t *btn = lv_event_get_current_target(e);
+  lv_obj_t *label = btn ? lv_obj_get_child(btn, 0) : NULL;
+
+  if (!kb || !kb->suggestion_cb || !label)
+    return;
+  kb->suggestion_cb(lv_label_get_text(label));
+}
+
+void ui_keyboard_set_suggestion_cb(ui_keyboard_t *kb,
+                                   ui_keyboard_suggestion_cb_t callback) {
+  if (!kb)
+    return;
+  kb->suggestion_cb = callback;
+  if (!callback && kb->suggest_row)
+    lv_obj_add_flag(kb->suggest_row, LV_OBJ_FLAG_HIDDEN);
+}
+
+void ui_keyboard_set_suggestions(ui_keyboard_t *kb, const char *const *words,
+                                 int count) {
+  if (!kb || !kb->suggest_row)
+    return;
+
+  lv_obj_t *row = kb->suggest_row;
+  while (lv_obj_get_child_count(row) > 0)
+    lv_obj_del(lv_obj_get_child(row, 0));
+
+  if (!kb->suggestion_cb || !words || count <= 0) {
+    lv_obj_add_flag(row, LV_OBJ_FLAG_HIDDEN);
+    return;
+  }
+  if (count > 96)
+    count = 96;
+
+  lv_obj_set_scroll_dir(row, LV_DIR_HOR);
+  lv_obj_set_scrollbar_mode(row, LV_SCROLLBAR_MODE_OFF);
+  lv_obj_clear_flag(row, LV_OBJ_FLAG_HIDDEN);
+
+  for (int i = 0; i < count; i++) {
+    if (!words[i] || !words[i][0])
+      continue;
+    lv_obj_t *btn = lv_btn_create(row);
+    lv_obj_set_height(btn, LV_PCT(100));
+    theme_apply_touch_button(btn, false);
+    lv_obj_set_style_pad_all(btn, 0, 0);
+    lv_obj_set_style_border_width(btn, 0, 0);
+    lv_obj_add_event_cb(btn, suggestion_chip_cb, LV_EVENT_CLICKED, kb);
+
+    lv_obj_t *label = lv_label_create(btn);
+    lv_label_set_text(label, words[i]);
+    lv_obj_set_style_text_font(label, theme_font_small(), 0);
+    lv_obj_set_style_text_color(label, primary_color(), 0);
+    lv_obj_center(label);
+  }
+}
+
+lv_obj_t *ui_keyboard_get_input_obj(ui_keyboard_t *kb) {
+  return kb ? kb->input_label : NULL;
+}
+
 void ui_keyboard_show(ui_keyboard_t *kb) {
   if (!kb)
     return;
   ui_show(kb->title_label);
   ui_show(kb->input_label);
   ui_show(kb->btnmatrix);
+  if (kb->suggest_row && kb->suggestion_cb &&
+      lv_obj_get_child_count(kb->suggest_row) > 0)
+    ui_show(kb->suggest_row);
 }
 
 void ui_keyboard_hide(ui_keyboard_t *kb) {
@@ -230,11 +326,14 @@ void ui_keyboard_hide(ui_keyboard_t *kb) {
   ui_hide(kb->title_label);
   ui_hide(kb->input_label);
   ui_hide(kb->btnmatrix);
+  ui_hide(kb->suggest_row);
 }
 
 void ui_keyboard_destroy(ui_keyboard_t *kb) {
   if (!kb)
     return;
+  if (kb->suggest_row)
+    lv_obj_del(kb->suggest_row);
   if (kb->btnmatrix)
     lv_obj_del(kb->btnmatrix);
   if (kb->input_label)

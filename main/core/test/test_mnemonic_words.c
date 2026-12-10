@@ -190,16 +190,18 @@ static void test_last_word_prefix_filters(void) {
       int want = 0;
       for (int i = 0; i < n; i++)
         want += valid[i][0] == prefix[0];
-      const char *matches[BIP39_MAX_FILTERED_WORDS];
-      int listed = bip39_filter_last_word_by_prefix(
-          words, counts[c], prefix, 1, matches, BIP39_MAX_FILTERED_WORDS);
-      above_menu_size = above_menu_size || want > BIP39_MAX_FILTERED_WORDS;
+      /* Truncation at a small caller cap (the UI now displays up to
+       * BIP39_MAX_FILTERED_WORDS candidates, but the filter contract
+       * -- count stays exact, listing truncates -- is cap-generic). */
+      const int menu_cap = 8;
+      const char *matches[8];
+      int listed = bip39_filter_last_word_by_prefix(words, counts[c], prefix, 1,
+                                                    matches, menu_cap);
+      above_menu_size = above_menu_size || want > menu_cap;
       if (((mask >> letter) & 1) != (want > 0) ||
           bip39_filter_count_last_word_matches(words, counts[c], prefix, 1) !=
               want ||
-          listed != (want < BIP39_MAX_FILTERED_WORDS
-                         ? want
-                         : BIP39_MAX_FILTERED_WORDS)) {
+          listed != (want < menu_cap ? want : menu_cap)) {
         printf("(%d words, '%s') ", counts[c], prefix);
         FAIL("wrong letter, match list or count");
         return;
