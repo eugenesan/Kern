@@ -49,13 +49,19 @@
 // Returns the character pressed ('a'-'z', UI_KB_BACKSPACE, or UI_KB_OK)
 typedef void (*ui_keyboard_callback_t)(char key);
 
+// Callback for suggestion-chip taps (candidate words for the
+// current prefix, e.g. BIP39 completions).
+typedef void (*ui_keyboard_suggestion_cb_t)(const char *word);
+
 // Keyboard structure
 typedef struct {
   lv_obj_t *container;
   lv_obj_t *btnmatrix;
   lv_obj_t *title_label;
   lv_obj_t *input_label;
+  lv_obj_t *suggest_row;
   ui_keyboard_callback_t callback;
+  ui_keyboard_suggestion_cb_t suggestion_cb;
   bool enabled_keys[UI_KB_KEY_COUNT]; // Revert to simple bool array
 } ui_keyboard_t;
 
@@ -112,6 +118,30 @@ void ui_keyboard_set_letters_enabled(ui_keyboard_t *kb, uint32_t letter_mask);
  * @param enabled true to enable, false to disable
  */
 void ui_keyboard_set_ok_enabled(ui_keyboard_t *kb, bool enabled);
+
+/**
+ * @brief Register the suggestion-chip tap callback (candidate words
+ * shown above the keypad).  Chips are only shown while a callback
+ * is registered.
+ */
+void ui_keyboard_set_suggestion_cb(ui_keyboard_t *kb,
+                                   ui_keyboard_suggestion_cb_t callback);
+
+/**
+ * @brief Replace the candidate-word strip above the keypad.
+ * Horizontal scrollable row of word chips; rebuilt on every call
+ * (callers invoke it when their filtered candidate list changes).
+ * At most 96 chips are created.
+ */
+void ui_keyboard_set_suggestions(ui_keyboard_t *kb, const char *const *words,
+                                 int count);
+
+/**
+ * @brief The input (edit-line) label object, for anchoring page
+ * content (e.g. an entered-words panel) directly above the edit
+ * line.  NULL when kb is NULL.
+ */
+lv_obj_t *ui_keyboard_get_input_obj(ui_keyboard_t *kb);
 
 /**
  * @brief Show the keyboard
