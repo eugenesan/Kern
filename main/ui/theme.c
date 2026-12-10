@@ -6,6 +6,7 @@
 // Mutable font copies with icon fallbacks
 static lv_font_t font_small;
 static lv_font_t font_medium;
+static lv_font_t font_large;
 
 // Cached screen dimensions and derived sizes (set once in theme_init)
 static int32_t scr_w;
@@ -67,6 +68,22 @@ void theme_init(void) {
   font_medium = *medium.text;
   font_medium.fallback = medium.icon;
 
+  /* Large = next baked size above this board's medium, so the
+   * enlargement ratio holds on small panels too (a fixed maximum
+   * size would dwarf a 320px-wide display).  Boards must enable the
+   * selected size (ICONS_<n>) alongside small/medium. */
+  static const uint16_t baked_sizes[] = {16, 22, 24, 28, 30, 32, 34, 40};
+  uint16_t large_px = 40;
+  for (size_t i = 0; i < sizeof(baked_sizes) / sizeof(baked_sizes[0]); i++) {
+    if (baked_sizes[i] > policy.medium_px) {
+      large_px = baked_sizes[i];
+      break;
+    }
+  }
+  theme_font_pair_t large = font_pair_for_size(large_px);
+  font_large = *large.text;
+  font_large.fallback = large.icon;
+
   theme_widgets_init();
 }
 
@@ -101,6 +118,8 @@ lv_color_t accent_color(void) { return COLOR_CYAN; }
 const lv_font_t *theme_font_small(void) { return &font_small; }
 
 const lv_font_t *theme_font_medium(void) { return &font_medium; }
+
+const lv_font_t *theme_font_large(void) { return &font_large; }
 
 int theme_screen_width(void) { return scr_w; }
 int theme_screen_height(void) { return scr_h; }
