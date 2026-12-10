@@ -8,7 +8,11 @@
 #include <stdint.h>
 
 #define BIP39_WORDLIST_SIZE 2048
-#define BIP39_MAX_FILTERED_WORDS 8
+/* Candidate lists are shown verbatim as tappable suggestions, so the
+ * cap must cover every realistic narrowing (worst prefix multiplicity
+ * below the first-4-letters uniqueness is 13 at 3 letters; 32 leaves
+ * headroom for short prefixes and checksum-word lists). */
+#define BIP39_MAX_FILTERED_WORDS 32
 #define BIP39_MAX_PREFIX_LEN 8
 
 /**
