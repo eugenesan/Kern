@@ -337,6 +337,19 @@ lv_obj_t *theme_create_page_title(lv_obj_t *parent, const char *text) {
   lv_obj_set_width(label, LV_HOR_RES - 2 * reserved);
   lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
   lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
+  /* Step the font down until the title fits one line in the reserved
+   * width: long titles ("Card Secrets") at the large size wrap to two
+   * lines on narrow panels and spill into the content below the band
+   * (e.g. into the PIN field at 240px wide). */
+  static const lv_font_t *(*const font_getters[])(void) = {
+      theme_font_large, theme_font_medium, theme_font_small};
+  for (size_t i = 0; i < 3; i++) {
+    const lv_font_t *f = font_getters[i]();
+    lv_obj_set_style_text_font(label, f, 0);
+    lv_obj_update_layout(label);
+    if (lv_obj_get_height(label) <= lv_font_get_line_height(f) + 1)
+      break;
+  }
   // Centered within the corner-button band, matching the ui_menu nav bar, so
   // page and menu titles align with the back/power button beside them. The
   // band is measured from the parent's border so padded containers place the
